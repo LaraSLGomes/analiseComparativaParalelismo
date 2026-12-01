@@ -6,198 +6,189 @@
 
 ## 1. Resumo
 
-Este trabalho apresenta uma análise experimental e comparativa do desempenho de algoritmos de busca e contagem de palavras em arquivos de texto utilizando a linguagem **Java**, avaliando três paradigmas distintos de execução: **serial na CPU (`SerialCPU`)**, **paralelo em múltiplos núcleos da CPU (`ParallelCPU`)** por meio de um pool de threads (`ExecutorService`), e **paralelo em GPU/dispositivo acelerador via OpenCL (`ParallelGPU`)** utilizando a biblioteca **JOCL 2.0.4**.
+Este trabalho compara o desempenho de três algoritmos de busca e contagem de palavras em arquivos de texto implementados em **Java**: uma versão serial na CPU (`SerialCPU`), uma versão paralela na CPU com pool de threads (`ParallelCPU`) e uma versão paralela na GPU com OpenCL (`ParallelGPU`) usando a biblioteca **JOCL 2.0.4**.
 
-Os experimentos foram conduzidos sobre textos de diferentes volumes, idiomas e naturezas — as obras literárias `Dracula-165307.txt` (0,85 MB, inglês), `MobyDick-217452.txt` (1,22 MB, inglês), `DonQuixote-388208.txt` (2,12 MB, espanhol) e um corpus multilíngue ampliado (`CorpusCombinado-5x.txt`, 20,95 MB, ~3,88 milhões de palavras) — com **5 amostras medidas** após aquecimento da JVM/OpenCL, além de uma investigação de escalabilidade variando a quantidade de threads (`1, 2, 4, 8, 16`) e a granularidade de *work-items* OpenCL (`64` a `8192`). Todos os dados coletados foram exportados em arquivos **CSV** e visualizados por meio de gráficos gerados nativamente em **Java Swing (`Graphics2D`)**. Os resultados evidenciam a consistência exata das contagens entre os três métodos, o impacto da fração sequencial de leitura em disco prevista pela **Lei de Amdahl**, o ponto ótimo de threads alinhado aos núcleos físicos da CPU e o papel do *overhead* de transferência e inicialização no processamento via OpenCL.
+Os testes foram feitos em um computador com chip **Apple M5** (10 núcleos lógicos de CPU e GPU Apple M5 com 8 unidades de computação), usando os três arquivos de texto da pasta `Amostras/` — `Dracula-165307.txt` (0,85 MB), `MobyDick-217452.txt` (1,22 MB) e `DonQuixote-388208.txt` (2,12 MB) — mais um quarto arquivo gerado na execução concatenando os três textos 5 vezes (`CorpusCombinado-5x.txt`, 20,95 MB). Para cada cenário foram feitas **5 repetições medidas**, com registro dos resultados em arquivos **CSV** e geração de gráficos em **Java Swing (`Graphics2D`)**. Também foram avaliadas variações no número de threads da CPU (`1, 2, 4, 8, 16`) e no número de *work-items* da GPU (`64` a `8192`). Os resultados mostram que os três métodos retornam a mesma contagem exata de palavras, que o paralelismo em CPU reduziu o tempo total em todos os cenários (com speedup de processamento de até 5,67x no arquivo de 20,95 MB) e que o desempenho na GPU depende diretamente da quantidade de *work-items* configurada no kernel, além de ficar limitado pela parcela sequencial de leitura de arquivo e normalização do texto.
 
 ---
 
 ## 2. Introdução
 
-A busca por eficiência computacional é central no processamento de grandes massas de dados textuais — presentes em motores de busca, mineração de textos, análise de logs e sistemas de indexação. Em arquiteturas computacionais modernas, o ganho de desempenho deixou de depender apenas do aumento da frequência de clock de um único núcleo e passou a exigir o aproveitamento explícito de **paralelismo em memória compartilhada (multicore CPU)** e **paralelismo massivo de dados (GPU / OpenCL)**.
+Contar ocorrências de palavras em textos grandes é uma operação comum em indexação, análise de logs e processamento de documentos. Em computadores atuais, que contam com CPUs de vários núcleos e GPUs voltadas a processamento paralelo, dividir essa tarefa entre várias threads ou executá-la na GPU pode reduzir o tempo de execução — desde que o ganho obtido compense o custo de criar threads, sincronizar resultados ou transferir dados para a GPU.
 
-Entretanto, paralelizar um algoritmo não garante automaticamente menor tempo de execução: criação e sincronização de threads, contenção de memória, troca de contexto (*context switching*), compilação de kernels e transferências de dados entre host e dispositivo introduzem custos adicionais (*overheads*) que podem superar o ganho computacional em entradas pequenas.
+Neste projeto, implementamos três versões do mesmo algoritmo de contagem em Java. Todas recebem o caminho de um arquivo `.txt` e a palavra a ser buscada, fazem comparação sem diferenciar maiúsculas de minúsculas (*case-insensitive*) e retornam a quantidade de ocorrências encontradas junto com o tempo gasto:
 
-Para investigar esse comportamento de forma rigorosa e reprodutível, este projeto implementa e compara três abordagens em Java sobre uma tarefa bem definida — contar exatamente quantas vezes uma palavra (de forma *case-insensitive*, respeitando fronteiras completas de palavra) ocorre em um arquivo `.txt`:
+1. **`SerialCPU` (Serial na CPU):** percorre o texto do início ao fim em uma única thread com um loop simples, identificando cada palavra e verificando se ela coincide com a palavra buscada.
+2. **`ParallelCPU` (Paralelo na CPU):** cria um pool fixo de threads (`Executors.newFixedThreadPool`), divide o vetor de caracteres do texto em blocos alinhados fora de palavras (para evitar cortar uma palavra no meio) e soma os resultados retornados pelos `Future<long[]>`. Por padrão, o programa usa o número de núcleos lógicos informados pela JVM (`Runtime.getRuntime().availableProcessors()`), mas o valor pode ser configurado.
+3. **`ParallelGPU` (Paralelo na GPU com OpenCL / JOCL 2.0.4):** envia o texto normalizado (`char[]`, tratado como `ushort*` em UTF-16) e a palavra alvo para buffers na memória do dispositivo OpenCL e executa o kernel `contar_palavra`. Cada *work-item* percorre uma faixa de posições iniciais do texto, acumula as correspondências em uma variável local e grava o total parcial em um vetor de saída, evitando disputas de escrita atômica na memória global. O código procura primeiro uma GPU (`CL_DEVICE_TYPE_GPU`) e só recorre a outro dispositivo OpenCL (`CL_DEVICE_TYPE_ALL`) caso a máquina não tenha GPU compatível.
 
-1. **`SerialCPU` (Versão Serial na CPU):** utiliza um loop sequencial simples que percorre cada palavra do texto em uma única thread, comparando-a diretamente com a palavra buscada. Serve como linha de base (*baseline*) para cálculo de *speedup* e eficiência.
-2. **`ParallelCPU` (Versão Paralela na CPU):** utiliza um pool fixo de threads (`Executors.newFixedThreadPool`) que divide o texto em partições alinhadas a fronteiras de palavras — evitando o corte de tokens no limite entre blocos — e consolida os resultados parciais via `Future<long[]>`.
-3. **`ParallelGPU` (Versão Paralela via OpenCL / JOCL 2.0.4):** transfere o texto pré-normalizado (codificado em `char[]` / `ushort*` UTF-16) e a palavra alvo para buffers do dispositivo OpenCL, executando o kernel C paralelo `contar_palavra`. Cada *work-item* avalia uma fatia contínua de posições iniciais de palavra e acumula correspondências em registrador privado (evitando contenção em operações atômicas globais), retornando um vetor compacto de contagens parciais para redução final no host. A implementação prioriza automaticamente dispositivos GPU (`CL_DEVICE_TYPE_GPU`) e possui *fallback* documentado para qualquer dispositivo OpenCL disponível (`CL_DEVICE_TYPE_ALL`) caso a máquina não disponha de GPU com driver OpenCL.
+### Padronização da contagem entre CPU e GPU
 
-### Consistência Semântica Entre os Algoritmos
-
-Um problema clássico em comparações CPU vs. GPU ocorre quando a CPU conta palavras completas enquanto o kernel GPU faz busca por substring (gerando falsos positivos como encontrar `"no"` dentro de `"not"` ou `"know"`). Para assegurar uma comparação justa e exata, todos os três métodos compartilham exatamente a mesma regra de caractere de palavra (`ehCaracterePalavra` em Java e `is_word_char` em OpenCL C), abrangendo letras ASCII, dígitos e letras acentuadas Latin-1 (`á, é, í, ó, ú, ñ, ç`, essenciais para *Don Quixote*). Além disso, o framework de benchmark valida automaticamente que `SerialCPU`, `ParallelCPU` e `ParallelGPU` retornem **exatamente o mesmo número de ocorrências** em todos os cenários.
+Se a versão em CPU contar palavras inteiras e o kernel em GPU fizer apenas busca de substring, os números finais divergem (por exemplo, contar `"no"` dentro de `"not"`). Para evitar isso, as três implementações usam a mesma definição de caractere de palavra (`ehCaracterePalavra` em Java e `is_word_char` em OpenCL C), aceitando letras ASCII, dígitos e letras acentuadas do bloco Latin-1 (`á, é, í, ó, ú, ñ, ç`), necessárias no texto em espanhol de *Don Quixote*. Durante o benchmark, o programa verifica se os três algoritmos encontraram exatamente o mesmo total de ocorrências antes de prosseguir.
 
 ---
 
 ## 3. Metodologia
 
-### 3.1. Ambiente Experimental
+### 3.1. Ambiente utilizado nos testes
 
-Os experimentos reportados neste documento foram executados no seguinte ambiente:
+Os dados presentes nos arquivos CSV e nos gráficos deste repositório foram coletados na seguinte máquina:
 
-| Componente | Especificação |
+| Item | Configuração registrada |
 | :--- | :--- |
-| **Sistema Operacional** | Linux x86_64 (Ubuntu 24.04, kernel 6.18.65) |
-| **Processador (CPU)** | Intel(R) Xeon(R) CPU @ 2.30 GHz — 2 núcleos lógicos (x86_64, AVX2) |
-| **Memória RAM** | 8 GB |
-| **JDK / JVM** | OpenJDK 21.0.13 (64-Bit Server VM) |
-| **Biblioteca OpenCL (Java)** | `jocl-2.0.4.jar` |
-| **Runtime / Dispositivo OpenCL** | Portable Computing Language (PoCL 5.0) — `cpu-haswell-Intel(R) Xeon(R) CPU @ 2.30GHz` (2 *compute units*, modo *fallback* OpenCL em ambiente sem GPU física) |
+| **Plataforma / Arquitetura** | macOS (Apple Silicon) |
+| **Processador (CPU)** | Apple M5 — 10 núcleos lógicos disponíveis para a JVM (`availableProcessors() = 10`) |
+| **Dispositivo OpenCL (GPU)** | Apple M5 (`CL_DEVICE_TYPE_GPU`) — 8 unidades de computação (8 CUs) |
+| **Biblioteca OpenCL em Java** | `jocl-2.0.4.jar` |
+| **Configuração padrão na Fase 1** | `SerialCPU`: 1 thread; `ParallelCPU`: 10 threads; `ParallelGPU`: 2048 *work-items* |
 
-> **Observação metodológica sobre o dispositivo OpenCL:** No ambiente de testes em nuvem utilizado para gerar os CSVs deste relatório, não há placa de vídeo dedicada (GPU física); por isso, o algoritmo `ParallelGPU` executou o kernel OpenCL C real sobre o runtime **PoCL (OpenCL CPU)**. Ao executar este mesmo projeto em uma máquina com GPU NVIDIA, AMD ou Intel com drivers OpenCL instalados, o código seleciona automaticamente `CL_DEVICE_TYPE_GPU` sem qualquer alteração no código-fonte.
+### 3.2. Requisitos, biblioteca necessária e como executar
 
-### 3.2. Requisitos, Bibliotecas e Instruções de Execução (Para Correção)
+O projeto depende apenas do JDK e de **uma biblioteca externa**, que já está incluída no repositório para evitar problemas na correção:
 
-Para evitar qualquer problema na hora da compilação e correção, o projeto foi estruturado com **apenas uma biblioteca externa**, já incluída diretamente no repositório:
+- **JDK 17 ou superior:** fornece `javac`, `java` e `javax.swing` (os gráficos são desenhados diretamente com `Graphics2D`, sem bibliotecas externas de gráficos).
+- **`jocl-2.0.4.jar` — onde colocar:** o arquivo deve permanecer **na pasta raiz do projeto** (`analiseComparativaParalelismo/jocl-2.0.4.jar`), local onde já está versionado no repositório. Ele contém as classes `org.jocl.*` e as bibliotecas nativas para Windows, macOS e Linux.
+- **Suporte OpenCL no sistema operacional:**
+  - **macOS / Windows:** normalmente já disponível via driver da GPU (Apple, NVIDIA, AMD ou Intel).
+  - **Linux (Ubuntu/Debian):** para GPU dedicada, instalar o pacote ICD do fabricante (`nvidia-opencl-icd`, `intel-opencl-icd` ou `mesa-opencl-icd`); em máquinas sem GPU física, instalar `sudo apt-get install ocl-icd-opencl-dev pocl-opencl-icd` (o pacote `ocl-icd-opencl-dev` fornece o `libOpenCL.so` exigido pelo JOCL 2.0.4).
 
-- **JDK 17 ou superior** (testado em OpenJDK 21; contém `java`, `javac` e `javax.swing` nativamente — não é necessária nenhuma biblioteca externa de gráficos).
-- **`jocl-2.0.4.jar`** — **Onde colocar:** manter o arquivo `jocl-2.0.4.jar` **na pasta raiz do projeto** (`analiseComparativaParalelismo/jocl-2.0.4.jar`), exatamente onde ele já se encontra versionado no repositório.
-- **Driver OpenCL do Sistema Operacional:**
-  - **Windows / macOS:** geralmente já incluso nos drivers da GPU (NVIDIA, AMD ou Intel) ou no sistema operacional.
-  - **Linux (Ubuntu/Debian):** para GPU dedicada, instale o ICD do fabricante (`nvidia-opencl-icd`, `intel-opencl-icd` ou `mesa-opencl-icd`); para máquinas sem GPU física (testes/correção em VM), instale `sudo apt-get install ocl-icd-opencl-dev pocl-opencl-icd`. *(Nota: no Linux, o pacote `ocl-icd-opencl-dev` fornece o link simbólico `libOpenCL.so` requerido pelo JOCL 2.0.4).*
-
-#### Estrutura do Projeto
+#### Estrutura de pastas
 
 ```text
 analiseComparativaParalelismo/
-├── Amostras/                                  # Textos de entrada fornecidos
+├── Amostras/                                  # Arquivos .txt de entrada
 │   ├── Dracula-165307.txt
 │   ├── MobyDick-217452.txt
 │   └── DonQuixote-388208.txt
 ├── jocl-2.0.4.jar                             # Biblioteca JOCL (manter na raiz)
 ├── src/com/paralelismo/
-│   ├── Main.java                              # Ponto de entrada (CLI, Benchmark e Swing GUI)
+│   ├── Main.java                              # Entrada principal (CLI, benchmark e Swing)
 │   ├── algoritmos/
-│   │   ├── AnalisadorPalavras.java            # Fachada com métodos SerialCPU, ParallelCPU e ParallelGPU
-│   │   ├── SerialCPU.java                     # Implementação serial na CPU
-│   │   ├── ParallelCPU.java                   # Implementação paralela com ExecutorService
-│   │   ├── ParallelGPU.java                   # Implementação OpenCL via JOCL 2.0.4
-│   │   └── TextoUtil.java                     # Leitura UTF-8 e regra unificada de palavra
+│   │   ├── AnalisadorPalavras.java            # Métodos SerialCPU, ParallelCPU e ParallelGPU
+│   │   ├── SerialCPU.java                     # Contagem serial em CPU
+│   │   ├── ParallelCPU.java                   # Contagem paralela com ExecutorService
+│   │   ├── ParallelGPU.java                   # Contagem paralela com OpenCL / JOCL 2.0.4
+│   │   └── TextoUtil.java                     # Leitura UTF-8 e regra de caractere de palavra
 │   ├── benchmark/
-│   │   ├── FrameworkBenchmark.java            # Orquestrador de testes e estatísticas
-│   │   └── ExportadorCSV.java                 # Geração dos arquivos CSV
+│   │   ├── FrameworkBenchmark.java            # Execução das 3 fases de teste
+│   │   └── ExportadorCSV.java                 # Escrita dos arquivos CSV
 │   ├── graficos/
-│   │   ├── PainelGraficoBarras.java           # Gráfico de barras agrupadas (Swing/Graphics2D)
-│   │   ├── PainelGraficoLinhas.java           # Gráfico de linhas/speedup (Swing/Graphics2D)
+│   │   ├── PainelGraficoBarras.java           # Gráfico de barras agrupadas (Swing)
+│   │   ├── PainelGraficoLinhas.java           # Gráfico de linhas/speedup (Swing)
 │   │   ├── GeradorGraficos.java               # Exportação dos gráficos em PNG
-│   │   └── JanelaVisualizacao.java            # Interface gráfica interativa Swing
+│   │   └── JanelaVisualizacao.java            # Janela interativa Swing
 │   └── model/
-│       ├── ResultadoContagem.java             # Modelo de execução individual
-│       └── EstatisticaResumo.java             # Média, mediana, desvio padrão, speedup, eficiência
-├── resultados/                                # Arquivos CSV gerados
-├── graficos/                                  # Gráficos PNG gerados em Java Swing
-├── compilar_e_executar.sh                     # Script de compilação e execução (Linux/macOS)
-├── compilar_e_executar.bat                    # Script de compilação e execução (Windows)
-└── README.md                                  # Este relatório completo
+│       ├── ResultadoContagem.java             # Dados de uma repetição
+│       └── EstatisticaResumo.java             # Média, mediana, desvio padrão, speedup e eficiência
+├── resultados/                                # CSVs gerados pelo benchmark
+├── graficos/                                  # Gráficos PNG gerados pelo Java Swing
+├── compilar_e_executar.sh                     # Script Linux/macOS
+├── compilar_e_executar.bat                    # Script Windows
+└── README.md                                  # Este relatório
 ```
 
-#### Como Compilar e Executar
+#### Comandos para compilar e executar
 
-**Linux / macOS:**
+**macOS / Linux:**
 ```bash
-# Opção rápida (compila e executa benchmark completo + gera CSVs + gráficos PNG + abre Swing)
+# Compila, executa o benchmark completo, gera CSVs/PNGs e abre a janela Swing
 ./compilar_e_executar.sh
 
-# Apenas benchmark em modo terminal (sem abrir janela Swing):
+# Benchmark completo apenas no terminal (sem abrir interface gráfica)
 ./compilar_e_executar.sh --headless
 
-# Busca pontual em qualquer arquivo .txt e palavra:
+# Busca pontual em um arquivo específico
 ./compilar_e_executar.sh --buscar Amostras/Dracula-165307.txt dracula
 
-# Abrir apenas a interface gráfica interativa Swing:
+# Abrir apenas a interface interativa Swing
 ./compilar_e_executar.sh --gui
 ```
 
 **Windows (Prompt de Comando / PowerShell):**
 ```bat
-REM Compila e executa o benchmark completo + abre a janela Swing com os gráficos
 compilar_e_executar.bat
-
-REM Busca pontual em um arquivo específico:
 compilar_e_executar.bat --buscar Amostras\MobyDick-217452.txt whale
 ```
 
-**Compilação e Execução Manual (qualquer SO):**
+**Compilação e execução manual:**
 ```bash
 mkdir -p bin
 javac -encoding UTF-8 -cp jocl-2.0.4.jar -d bin src/com/paralelismo/Main.java src/com/paralelismo/model/*.java src/com/paralelismo/algoritmos/*.java src/com/paralelismo/benchmark/*.java src/com/paralelismo/graficos/*.java
 
-# Linux/macOS (separador ':')
+# macOS/Linux (separador ':')
 java -cp bin:jocl-2.0.4.jar com.paralelismo.Main --buscar Amostras/Dracula-165307.txt dracula
 
 # Windows (separador ';')
 java -cp bin;jocl-2.0.4.jar com.paralelismo.Main --buscar Amostras\Dracula-165307.txt dracula
 ```
 
-### 3.3. Conjuntos de Dados de Entrada
+### 3.3. Conjuntos de dados testados
 
-Para avaliar o impacto tanto do **tamanho** quanto da **natureza linguística e densidade de ocorrências** nos textos, foram utilizados os três arquivos da pasta `Amostras/` e um quarto corpus ampliado gerado dinamicamente durante o benchmark:
+Os testes usaram os três arquivos fornecidos em `Amostras/` (diferentes em tamanho, idioma e frequência da palavra buscada) e um quarto arquivo maior montado temporariamente durante a execução do benchmark, concatenando os três livros 5 vezes:
 
-| Dataset | Tamanho | Total de Palavras | Idioma / Natureza | Palavra Buscada | Ocorrências Exatas |
+| Arquivo | Tamanho | Total de palavras | Idioma / característica | Palavra buscada | Ocorrências |
 | :--- | :---: | :---: | :--- | :---: | :---: |
-| `Dracula-165307.txt` | 0,85 MB (890 KB) | 166.773 | Inglês — Romance gótico epistolar | `"dracula"` | **40** |
-| `MobyDick-217452.txt` | 1,22 MB (1.276 KB) | 222.562 | Inglês — Romance marítimo | `"whale"` | **1.244** |
-| `DonQuixote-388208.txt` | 2,12 MB (2.226 KB) | 386.784 | Espanhol — Romance clássico (com acentuação) | `"quijote"` | **2.245** |
-| `CorpusCombinado-5x.txt` | 20,95 MB (21.963 KB) | 3.880.595 | Multilíngue (concatenação 5x dos três livros) | `"no"` | **37.255** |
+| `Dracula-165307.txt` | 0,85 MB (890 KB) | 166.773 | Inglês — romance epistolar | `"dracula"` | **40** |
+| `MobyDick-217452.txt` | 1,22 MB (1.276 KB) | 222.562 | Inglês — romance marítimo | `"whale"` | **1.244** |
+| `DonQuixote-388208.txt` | 2,12 MB (2.226 KB) | 386.784 | Espanhol — texto com acentuação | `"quijote"` | **2.245** |
+| `CorpusCombinado-5x.txt` | 20,95 MB (21.963 KB) | 3.880.595 | Multilíngue (3 livros repetidos 5x) | `"no"` | **37.255** |
 
-### 3.4. Protocolo Experimental e Análise Estatística
+### 3.4. Protocolo de medição e métricas
 
-Com o objetivo de minimizar distorções causadas pela compilação *Just-In-Time* (JIT C2) da JVM e pelo cache de buffers OpenCL:
+O benchmark implementado em `FrameworkBenchmark.java` executa três fases em sequência, todas na mesma JVM:
 
-- **Aquecimento (*Warm-up*):** foram executadas **3 iterações prévias** (descartadas) para cada algoritmo antes do início da coleta em cada cenário.
-- **Amostragem:** foram coletadas **5 amostras independentes** por configuração (superando o mínimo exigido de 3 amostras).
-- **Métricas de Tempo Coletadas:**
-  - **Tempo Total (`tempo_total_ms`):** abrange leitura do arquivo `.txt` em disco, normalização para minúsculas, conversão para vetor de caracteres e contagem completa.
-  - **Tempo de Processamento Puro (`tempo_processamento_ms`):** isola apenas o núcleo computacional (loop serial, execução paralela no `ExecutorService`, ou alocação/cópia de buffers + execução do kernel OpenCL + leitura de retorno).
-- **Indicadores Estatísticos e de Paralelismo:**
-  - **Média aritmética** ($\bar{x}$), **Mediana**, **Desvio Padrão amostral** ($s$), **Mínimo** e **Máximo**;
-  - **Speedup:** $S_p = \frac{T_{\text{serial}}}{T_p}$, razão entre o tempo serial e o tempo paralelo com $p$ threads;
-  - **Eficiência Paralela:** $E_p = \frac{S_p}{p} \times 100\%$, fração de aproveitamento de cada thread alocada;
-  - **Lei de Amdahl:** $S_{\max}(p) = \frac{1}{(1 - P) + \frac{P}{p}}$, onde $P$ é a fração paralelizável do tempo total de execução.
+- **Inicialização OpenCL:** o contexto OpenCL e a compilação do kernel `contar_palavra` ocorrem uma única vez antes da Fase 1, evitando incluir o custo de compilação do programa C em todas as repetições.
+- **Aquecimento (*warm-up*):**
+  - Na **Fase 1** (comparativo principal), são executadas **3 rodadas de aquecimento** por dataset para cada algoritmo antes das medições.
+  - Na **Fase 2** (escalabilidade por threads no `ParallelCPU`) e na **Fase 3** (variação de *work-items* no `ParallelGPU`), é executada **1 rodada de aquecimento** por configuração antes das medições.
+- **Repetições medidas:** em todas as fases e configurações foram coletadas **5 repetições** consecutivas (acima do mínimo de 3 pedido no enunciado). Como as repetições ocorrem na mesma JVM e em sequência, trata-se de medições repetidas e não de amostras estritamente independentes.
+- **Tempos registrados:**
+  - **Tempo total (`tempo_total_ms`):** inclui leitura do arquivo do disco, conversão para minúsculas (`toLowerCase`), criação do `char[]` e contagem.
+  - **Tempo de processamento (`tempo_processamento_ms`):** mede apenas a etapa de contagem em memória (loop serial, execução no pool de threads ou alocação/cópia de buffers + execução do kernel + leitura de volta no OpenCL).
+- **Estatísticas calculadas:** média ($\bar{x}$), mediana, desvio padrão amostral ($s$), mínimo, máximo, **speedup** ($S_p = \frac{T_{\text{serial}}}{T_p}$) e **eficiência** ($E_p = \frac{S_p}{p} \times 100\%$). Também usamos a **Lei de Amdahl** ($S_{\max}(p) = \frac{1}{(1 - P) + \frac{P}{p}}$) como referência para entender o teto de ganho no tempo total quando parte do código permanece sequencial.
 
-Todos os dados coletados foram gravados automaticamente nos arquivos CSV da pasta `resultados/`:
-- [`resultados/resultados_detalhados.csv`](resultados/resultados_detalhados.csv) — todas as 60 medições individuais da Fase 1;
-- [`resultados/resultados_estatisticas.csv`](resultados/resultados_estatisticas.csv) — resumo estatístico consolidado do comparativo principal;
-- [`resultados/resultados_escalabilidade_nucleos.csv`](resultados/resultados_escalabilidade_nucleos.csv) — varredura de `1, 2, 4, 8, 16` threads para os 4 datasets;
-- [`resultados/resultados_opencl_workitems.csv`](resultados/resultados_opencl_workitems.csv) — variação de granularidade OpenCL (`64, 256, 1024, 2048, 8192` *work-items*).
+Arquivos CSV produzidos em `resultados/`:
+- [`resultados/resultados_detalhados.csv`](resultados/resultados_detalhados.csv) — todas as 60 repetições individuais da Fase 1;
+- [`resultados/resultados_estatisticas.csv`](resultados/resultados_estatisticas.csv) — resumo estatístico da Fase 1;
+- [`resultados/resultados_escalabilidade_nucleos.csv`](resultados/resultados_escalabilidade_nucleos.csv) — variação de `1, 2, 4, 8, 16` threads na Fase 2;
+- [`resultados/resultados_opencl_workitems.csv`](resultados/resultados_opencl_workitems.csv) — variação de `64, 256, 1024, 2048, 8192` *work-items* na Fase 3.
 
 ---
 
 ## 4. Resultados e Discussão
 
-### 4.1. Exemplo de Saída do Programa (Modo Individual)
+### 4.1. Formato de saída do modo de busca individual
 
-Ao executar o programa sobre um único arquivo (`./compilar_e_executar.sh --buscar Amostras/Dracula-165307.txt dracula`), a saída produzida segue diretamente o padrão especificado:
+Quando o programa é executado sobre um único arquivo (`--buscar Amostras/Dracula-165307.txt dracula`), a saída no terminal apresenta a contagem e o tempo de cada método no formato pedido (valores abaixo ilustrando a 1ª repetição de `Dracula-165307.txt` registrada no CSV):
 
 ```text
-Arquivo: Amostras/Dracula-165307.txt | Palavra: "dracula" | Threads ParallelCPU: 2
+Arquivo: Amostras/Dracula-165307.txt | Palavra: "dracula" | Threads ParallelCPU: 10
 -----------------------------------------------------------------
-SerialCPU: 40 ocorrências em 85.15 ms
-ParallelCPU: 40 ocorrências em 58.49 ms
-ParallelGPU: 40 ocorrências em 199.96 ms
+SerialCPU: 40 ocorrências em 4.64 ms
+ParallelCPU: 40 ocorrências em 3.17 ms
+ParallelGPU: 40 ocorrências em 3.99 ms
 ```
 
-*(Nota: nesta execução avulsa sem warm-up prévio — cold start — observa-se claramente o custo inicial de carregamento de classes da JVM e a compilação inicial do kernel OpenCL de ~165 ms no `ParallelGPU`.)*
+*(Em uma execução avulsa sem aquecimento prévio, o tempo da primeira chamada tende a ser maior devido à inicialização da JVM e à compilação inicial do kernel OpenCL.)*
 
-### 4.2. Comparativo Principal: SerialCPU vs. ParallelCPU vs. ParallelGPU
+### 4.2. Fase 1 — Comparativo principal (`SerialCPU` vs. `ParallelCPU` vs. `ParallelGPU`)
 
-A tabela a seguir consolida as **5 amostras medidas** (após aquecimento) da Fase 1 para os quatro volumes de entrada, com `ParallelCPU` configurado para os **2 núcleos lógicos** da CPU e `ParallelGPU` executando com **2048 *work-items*** (compilação única do kernel OpenCL medida separadamente em **165,49 ms**):
+A tabela abaixo resume as **5 repetições** da Fase 1 com `ParallelCPU` usando os **10 núcleos lógicos** do Apple M5 e `ParallelGPU` executando na **GPU Apple M5 (8 CUs)** com **2048 *work-items***:
 
-| Dataset (Palavra) | Ocorrências | Algoritmo | Média Total (ms) | Mediana (ms) | Desvio Padrão (ms) | Média Proc. Puro (ms) | Speedup Total |
-| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Dracula** (`"dracula"`, 0,85 MB) | 40 | `SerialCPU` (1t) | **15,09** | 14,99 | ± 1,56 | 4,86 | 1,00x |
-| **Dracula** (`"dracula"`, 0,85 MB) | 40 | `ParallelCPU` (2t) | 15,19 | 15,06 | ± 2,66 | **4,73** | 0,99x |
-| **Dracula** (`"dracula"`, 0,85 MB) | 40 | `ParallelGPU` (OpenCL) | 17,08 | 17,17 | ± 3,04 | 5,65 | 0,88x |
-| **MobyDick** (`"whale"`, 1,22 MB) | 1.244 | `SerialCPU` (1t) | 21,15 | 20,21 | ± 2,59 | **6,32** | 1,00x |
-| **MobyDick** (`"whale"`, 1,22 MB) | 1.244 | `ParallelCPU` (2t) | 21,67 | 21,27 | ± 5,00 | 6,86 | 0,98x |
-| **MobyDick** (`"whale"`, 1,22 MB) | 1.244 | `ParallelGPU` (OpenCL) | **20,56** | 18,59 | ± 4,16 | 6,45 | 1,03x |
-| **DonQuixote** (`"quijote"`, 2,12 MB) | 2.245 | `SerialCPU` (1t) | **35,92** | 34,99 | ± 2,60 | 11,55 | 1,00x |
-| **DonQuixote** (`"quijote"`, 2,12 MB) | 2.245 | `ParallelCPU` (2t) | 36,79 | 37,03 | ± 3,20 | 12,18 | 0,98x |
-| **DonQuixote** (`"quijote"`, 2,12 MB) | 2.245 | `ParallelGPU` (OpenCL) | 36,71 | 37,90 | ± 4,36 | **11,23** | 0,98x |
-| **Corpus 5x** (`"no"`, 20,95 MB) | 37.255 | `SerialCPU` (1t) | 345,22 | 344,83 | ± 3,32 | 114,33 | 1,00x |
-| **Corpus 5x** (`"no"`, 20,95 MB) | 37.255 | `ParallelCPU` (2t) | **319,30** | **310,40** | ± 22,96 | **79,79** | **1,08x** |
-| **Corpus 5x** (`"no"`, 20,95 MB) | 37.255 | `ParallelGPU` (OpenCL) | 347,78 | 348,19 | ± 2,32 | 120,32 | 0,99x |
+| Dataset (palavra) | Ocorrências | Algoritmo | Média Total (ms) | Mediana (ms) | Desvio Padrão (ms) | Média Proc. (ms) | Speedup Total | Speedup Proc. |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Dracula** (`"dracula"`, 0,85 MB) | 40 | `SerialCPU` (1t) | 4,20 | 4,18 | ± 0,28 | 1,70 | 1,00x | 1,00x |
+| **Dracula** (`"dracula"`, 0,85 MB) | 40 | `ParallelCPU` (10t) | **2,81** | **2,73** | ± 0,21 | **0,55** | **1,50x** | **3,09x** |
+| **Dracula** (`"dracula"`, 0,85 MB) | 40 | `ParallelGPU` (8 CUs) | 3,56 | 3,47 | ± 0,24 | 1,28 | 1,18x | 1,33x |
+| **MobyDick** (`"whale"`, 1,22 MB) | 1.244 | `SerialCPU` (1t) | 5,72 | 5,54 | ± 0,37 | 2,30 | 1,00x | 1,00x |
+| **MobyDick** (`"whale"`, 1,22 MB) | 1.244 | `ParallelCPU` (10t) | **4,03** | **4,15** | ± 0,19 | **0,69** | **1,42x** | **3,34x** |
+| **MobyDick** (`"whale"`, 1,22 MB) | 1.244 | `ParallelGPU` (8 CUs) | 4,89 | 4,84 | ± 0,24 | 1,57 | 1,17x | 1,46x |
+| **DonQuixote** (`"quijote"`, 2,12 MB) | 2.245 | `SerialCPU` (1t) | 10,05 | 9,99 | ± 0,17 | 4,23 | 1,00x | 1,00x |
+| **DonQuixote** (`"quijote"`, 2,12 MB) | 2.245 | `ParallelCPU` (10t) | **6,63** | **6,64** | ± 0,15 | **0,99** | **1,52x** | **4,29x** |
+| **DonQuixote** (`"quijote"`, 2,12 MB) | 2.245 | `ParallelGPU` (8 CUs) | 8,44 | 8,14 | ± 0,60 | 2,57 | 1,19x | 1,64x |
+| **Corpus 5x** (`"no"`, 20,95 MB) | 37.255 | `SerialCPU` (1t) | 95,62 | 94,96 | ± 1,21 | 40,95 | 1,00x | 1,00x |
+| **Corpus 5x** (`"no"`, 20,95 MB) | 37.255 | `ParallelCPU` (10t) | **73,56** | **68,36** | ± 13,55 | **8,25** | **1,30x** | **4,97x** |
+| **Corpus 5x** (`"no"`, 20,95 MB) | 37.255 | `ParallelGPU` (8 CUs) | 99,09 | 98,89 | ± 5,52 | 23,26 | 0,96x | 1,76x |
 
 ![Comparativo de Tempo Total nas Amostras Originais](graficos/grafico_comparativo_amostras_originais.png)
 
@@ -205,88 +196,86 @@ A tabela a seguir consolida as **5 amostras medidas** (após aquecimento) da Fas
 
 ![Impacto do Volume de Dados no Tempo Total de Execução](graficos/grafico_impacto_tamanho_texto.png)
 
-#### Análise Crítica dos Resultados da Fase 1
+#### O que os números da Fase 1 mostram
 
-1. **Predominância do *Overhead* em Arquivos Pequenos e Médios (0,85 MB a 2,12 MB):**
-   Para os três livros isolados, o processamento puro em memória dura apenas **4,86 ms a 11,55 ms** no algoritmo `SerialCPU`. Nesse regime de poucos milissegundos, o custo de instanciar um `ExecutorService`, distribuir tarefas `Callable`, sincronizar `Future.get()` e encerrar o pool no `ParallelCPU` — ou copiar buffers para o dispositivo e enfileirar comandos no `ParallelGPU` — equivale ou supera a economia obtida dividindo o trabalho em 2 núcleos. Por isso, `SerialCPU`, `ParallelCPU` e `ParallelGPU` empatam estatisticamente dentro das margens de erro nos arquivos entre 0,85 MB e 2,12 MB.
-
-2. **Emergência do Ganho Paralelo em Grandes Volumes (`CorpusCombinado-5x`, 20,95 MB):**
-   Quando o volume sobe ~10x (para 20,95 MB / 3,88 milhões de palavras), o tempo de processamento puro do `SerialCPU` salta para **114,33 ms**, enquanto o `ParallelCPU` (2 threads) cai para **79,79 ms** (ganho de **1,43x** no processamento puro na Fase 1, chegando a **1,91x** na Fase 2 com 8 threads) e reduz a mediana total de **344,83 ms** para **310,40 ms**.
-
-3. **Manifestação Prática da Lei de Amdahl:**
-   Observando a diferença entre *Tempo Total* (`345,22 ms`) e *Tempo de Processamento Puro* (`114,33 ms`) no `CorpusCombinado-5x`, constata-se que cerca de **66,9% do tempo total** ($1 - P \approx 0{,}669$) corresponde às etapas sequenciais de leitura em disco (`Files.readString`), decodificação UTF-8 e conversão para minúsculas (`toLowerCase`). Apenas **33,1%** ($P \approx 0{,}331$) é paralelizado na contagem. Aplicando a **Lei de Amdahl** para $p = 2$ núcleos:
-   $$S_{\max}(2) = \frac{1}{0{,}669 + \frac{0{,}331}{2}} \approx 1{,}20\times$$
-   Os speedups totais efetivamente medidos no `ParallelCPU` (**1,08x a 1,13x**) aproximam-se fortemente do limite teórico imposto pela Lei de Amdahl, demonstrando que o gargalo principal de buscas textuais simples é **I/O e largura de banda de memória (*memory-bound*)**, e não apenas capacidade aritmética da CPU.
-
-4. **Comportamento do `ParallelGPU` (OpenCL):**
-   Além do custo inicial único de compilação do programa OpenCL C (**165,49 ms**), cada invocação exige a cópia do vetor `char[]` (42 MB em UTF-16 no `CorpusCombinado-5x`) via `CL_MEM_COPY_HOST_PTR` e leitura dos resultados parciais via `clEnqueueReadBuffer`. Como o ambiente de teste utilizou o *fallback* OpenCL PoCL sobre os mesmos 2 núcleos da CPU, o `ParallelGPU` apresentou tempo de processamento puro de **120,32 ms** (próximo ao `SerialCPU` devido ao custo extra de cópia de buffers na RAM). Em uma GPU física dedicada (com centenas ou milhares de núcleos SIMD), espera-se que o tempo de execução do kernel em si seja sub-milissegundo, tornando a largura de banda do barramento PCIe o fator determinante para volumes de dezenas ou centenas de megabytes.
+1. **`ParallelCPU` foi o mais rápido nos quatro conjuntos de dados:** mesmo nos três livros menores (0,85 MB a 2,12 MB), o `ParallelCPU` com 10 threads reduziu o tempo total em cerca de 30% a 34% em relação ao `SerialCPU` (speedups totais de **1,42x a 1,52x**). Olhando só o tempo de processamento em memória, a redução foi ainda maior: de `1,70 ms` para `0,55 ms` em *Dracula* (**3,09x**), de `4,23 ms` para `0,99 ms` em *Don Quixote* (**4,29x**) e de `40,95 ms` para `8,25 ms` no *Corpus 5x* (**4,97x**).
+2. **Por que o speedup total ficou em torno de 1,30x–1,52x mesmo com 10 núcleos:** no *Corpus 5x*, o `SerialCPU` gastou `95,62 ms` no total e `40,95 ms` na contagem em si. Isso significa que cerca de **57,2% do tempo** ($1 - P \approx 0{,}572$) corresponde à parte que continua sequencial: ler o arquivo do disco (`Files.readString`), decodificar UTF-8, rodar `toLowerCase()` e montar o `char[]`. Aplicando a **Lei de Amdahl** para $p = 10$ núcleos sobre a fração paralelizável de 42,8% ($P \approx 0{,}428$):
+   $$S_{\max}(10) = \frac{1}{0{,}572 + \frac{0{,}428}{10}} \approx 1{,}63\times$$
+   Esse cálculo ajuda a explicar por que o ganho total não chega perto de 10x, mesmo quando o núcleo de contagem acelera quase 5x.
+3. **Desempenho do `ParallelGPU` na Fase 1 (com 2048 *work-items*):** nos três livros originais, a GPU superou o `SerialCPU` tanto no tempo total (**1,17x a 1,19x**) quanto no processamento (**1,33x a 1,64x**), ficando atrás do `ParallelCPU`. Já no *Corpus 5x*, embora a etapa OpenCL (`23,26 ms`) tenha sido mais rápida que o loop serial (`40,95 ms`, ganho de **1,76x**), o tempo total médio (`99,09 ms`) ficou próximo — e ligeiramente acima — do `SerialCPU` (`95,62 ms`). Parte dessa diferença vem da parcela fora do kernel (`~75,8 ms` no `ParallelGPU` contra `~54,7 ms` no `SerialCPU`), provavelmente influenciada por alocações grandes na heap Java (vetores de ~42 MB em UTF-16) e coleta de lixo durante a sequência de execuções. Como mostra a Fase 3 abaixo, aumentar o número de *work-items* de `2048` para `8192` reduziu bastante tanto o tempo do kernel quanto o tempo total da GPU.
+4. **Variabilidade nas medições:** no *Corpus 5x*, o `ParallelCPU` teve desvio padrão alto (`± 13,55 ms`), pois duas das cinco repetições oscilaram para `85,60 ms` e `90,34 ms`, enquanto as demais ficaram entre `60,78 ms` e `68,36 ms` (mediana `68,36 ms`). Com apenas 5 repetições, picos pontuais de escalonamento ou coleta de lixo (GC) afetam bastante a média.
 
 ---
 
-### 4.3. Escalabilidade por Número de Threads / Núcleos (`ParallelCPU`)
+### 4.3. Fase 2 — Escalabilidade por número de threads (`ParallelCPU`)
 
-Na Fase 2, variou-se o número de threads do `ExecutorService` em **1, 2, 4, 8 e 16 threads** para investigar o efeito da paralelização e da saturação de núcleos (*oversubscription*).
+Na Fase 2, o `ParallelCPU` foi executado com **1, 2, 4, 8 e 16 threads** em cada dataset (5 repetições por configuração, após 1 aquecimento):
 
-| Dataset | Threads | Média Total (ms) | Média Proc. Puro (ms) | Speedup Proc. ($T_1/T_p$) | Speedup Total (vs Serial) | Eficiência Total ($S_p/p$) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Dracula** (0,85 MB) | 1 | 16,17 | 6,47 | 1,00x | 0,93x | 93,3% |
-| **Dracula** (0,85 MB) | **2** | **14,63** | 5,16 | 1,25x | **1,03x** | 51,6% |
-| **Dracula** (0,85 MB) | 4 | 14,70 | **4,83** | **1,34x** | 1,03x | 25,7% |
-| **Dracula** (0,85 MB) | 8 | 18,35 | 7,32 | 0,88x | 0,82x | 10,3% |
-| **Dracula** (0,85 MB) | 16 | 20,93 | 9,37 | 0,69x | 0,72x | 4,5% |
-| **MobyDick** (1,22 MB) | 1 | 21,26 | 8,18 | 1,00x | 1,00x | 99,5% |
-| **MobyDick** (1,22 MB) | **2** | **21,04** | **6,34** | **1,29x** | **1,01x** | 50,3% |
-| **MobyDick** (1,22 MB) | 4 | 24,06 | 7,77 | 1,05x | 0,88x | 22,0% |
-| **MobyDick** (1,22 MB) | 8 | 21,81 | 7,39 | 1,11x | 0,97x | 12,1% |
-| **MobyDick** (1,22 MB) | 16 | 25,98 | 11,18 | 0,73x | 0,81x | 5,1% |
-| **DonQuixote** (2,12 MB) | 1 | 39,78 | 14,86 | 1,00x | 0,90x | 90,3% |
-| **DonQuixote** (2,12 MB) | **2** | **31,73** | **7,74** | **1,92x** | **1,13x** | 56,6% |
-| **DonQuixote** (2,12 MB) | 4 | 34,19 | 10,21 | 1,45x | 1,05x | 26,3% |
-| **DonQuixote** (2,12 MB) | 8 | 37,68 | 12,63 | 1,18x | 0,95x | 11,9% |
-| **DonQuixote** (2,12 MB) | 16 | 39,79 | 14,03 | 1,06x | 0,90x | 5,6% |
-| **Corpus 5x** (20,95 MB) | 1 | 377,45 | 135,83 | 1,00x | 0,91x | 91,5% |
-| **Corpus 5x** (20,95 MB) | 2 | 325,49 | 79,30 | 1,71x | 1,06x | 53,0% |
-| **Corpus 5x** (20,95 MB) | 4 | 317,93 | 81,14 | 1,67x | 1,09x | 27,1% |
-| **Corpus 5x** (20,95 MB) | **8** | **305,06** | **71,16** | **1,91x** | **1,13x** | 14,1% |
-| **Corpus 5x** (20,95 MB) | 16 | 318,36 | 80,41 | 1,69x | 1,08x | 6,8% |
+| Dataset | Threads | Média Total (ms) | Desvio Padrão Total (ms) | Média Proc. (ms) | Speedup Proc. ($T_1/T_p$) | Speedup Total (vs Serial) | Eficiência Total ($S_p/p$) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Dracula** (0,85 MB) | 1 | 4,51 | ± 0,86 | 1,82 | 1,00x | 0,93x | 93,2% |
+| **Dracula** (0,85 MB) | 2 | 3,15 | ± 0,09 | 0,91 | 2,01x | 1,33x | 66,6% |
+| **Dracula** (0,85 MB) | 4 | 2,82 | ± 0,07 | 0,57 | 3,17x | 1,49x | 37,3% |
+| **Dracula** (0,85 MB) | **8** | **2,76** | ± 0,15 | **0,53** | **3,43x** | **1,52x** | 19,0% |
+| **Dracula** (0,85 MB) | 16 | 2,79 | ± 0,14 | 0,57 | 3,21x | 1,50x | 9,4% |
+| **MobyDick** (1,22 MB) | 1 | 5,80 | ± 0,32 | 2,35 | 1,00x | 0,99x | 98,6% |
+| **MobyDick** (1,22 MB) | 2 | 4,51 | ± 0,20 | 1,23 | 1,91x | 1,27x | 63,4% |
+| **MobyDick** (1,22 MB) | **4** | **3,81** | ± 0,12 | 0,78 | 3,01x | **1,50x** | 37,5% |
+| **MobyDick** (1,22 MB) | 8 | 3,94 | ± 0,25 | **0,64** | **3,69x** | 1,45x | 18,2% |
+| **MobyDick** (1,22 MB) | 16 | 3,95 | ± 0,50 | 0,71 | 3,33x | 1,45x | 9,0% |
+| **DonQuixote** (2,12 MB) | 1 | 9,95 | ± 0,09 | 4,29 | 1,00x | 1,01x | 101,0% |
+| **DonQuixote** (2,12 MB) | 2 | 8,05 | ± 0,31 | 2,20 | 1,95x | 1,25x | 62,4% |
+| **DonQuixote** (2,12 MB) | 4 | 8,75 | ± 3,96 | 1,85 | 2,32x | 1,15x | 28,7% |
+| **DonQuixote** (2,12 MB) | 8 | 8,88 | ± 1,96 | 1,61 | 2,66x | 1,13x | 14,2% |
+| **DonQuixote** (2,12 MB) | **16** | **6,81** | ± 0,22 | **1,00** | **4,30x** | **1,48x** | 9,2% |
+| **Corpus 5x** (20,95 MB) | 1 | 97,61 | ± 4,62 | 42,08 | 1,00x | 0,98x | 98,0% |
+| **Corpus 5x** (20,95 MB) | 2 | 75,82 | ± 0,84 | 21,23 | 1,98x | 1,26x | 63,1% |
+| **Corpus 5x** (20,95 MB) | 4 | 64,98 | ± 0,14 | 10,92 | 3,85x | 1,47x | 36,8% |
+| **Corpus 5x** (20,95 MB) | 8 | 62,93 | ± 1,15 | 7,70 | 5,47x | 1,52x | 19,0% |
+| **Corpus 5x** (20,95 MB) | **16** | **62,17** | ± 0,33 | **7,42** | **5,67x** | **1,54x** | 9,6% |
 
 ![Escalabilidade do ParallelCPU por Número de Threads](graficos/grafico_escalabilidade_nucleos.png)
 
 ![Speedup do ParallelCPU em Função do Número de Threads](graficos/grafico_speedup_nucleos.png)
 
-#### Discussão da Escalabilidade
+#### Observações sobre escalabilidade na CPU
 
-- **Alinhamento ao Número de Núcleos Físicos:** Na transição de **1 para 2 threads**, o tempo de processamento puro cai drasticamente nos datasets maiores: de `14,86 ms` para `7,74 ms` em *Don Quixote* (**speedup de processamento de 1,92x**, praticamente 96% do limite teórico para 2 núcleos!) e de `135,83 ms` para `79,30 ms` no *Corpus 5x* (**1,71x**).
-- **Degradação por *Oversubscription* (8 a 16 threads):** Nos arquivos menores (*Dracula*, *MobyDick* e *DonQuixote*), alocar 8 ou 16 threads em uma CPU de apenas 2 núcleos degrada o desempenho (chegando a `0,69x` no *Dracula* com 16 threads). O custo de criar 16 threads do sistema operacional, escaloná-las nos 2 núcleos físicos e realizar trocas de contexto supera o ganho do particionamento.
-- **Melhor Balanceamento de Carga no *Corpus 5x*:** No dataset de 20,95 MB, dividir em 8 partições produziu o melhor tempo absoluto (**71,16 ms** de processamento, speedup de **1,91x**), pois fatias menores permitem que o escalonador equilibre pequenas variações na densidade de palavras entre blocos antes que o custo de 16 threads volte a penalizar (`80,41 ms`). Contudo, a eficiência paralela cai monotonicamente com o excesso de threads (de 53,0% em 2 threads para 6,8% em 16 threads).
+- **Ganho quase linear até 4 threads no arquivo maior:** no *Corpus 5x*, o tempo de processamento caiu de `42,08 ms` (1 thread) para `21,23 ms` (2 threads, **1,98x**) e `10,92 ms` (4 threads, **3,85x**).
+- **Retorno decrescente entre 8 e 16 threads:** de 4 para 8 threads no *Corpus 5x*, o processamento caiu para `7,70 ms` (**5,47x**); de 8 para 16 threads, o ganho foi pequeno (`7,42 ms`, **5,67x**), ficando abaixo do limite teórico de 10 núcleos. Isso é esperado porque (i) processadores Apple Silicon combinam núcleos de desempenho e núcleos de eficiência, que processam suas fatias em ritmos diferentes; (ii) várias threads varrendo simultaneamente um vetor grande disputam largura de banda de memória; e (iii) acima de 10 threads há mais threads que núcleos lógicos disponíveis.
+- **Arquivos menores saturam mais cedo:** em *Dracula* e *MobyDick*, o ganho praticamente estabilizou entre **4 e 8 threads** (com tempos médios próximos entre 4, 8 e 16 threads), já que o processamento dura menos de 1 ms e o custo de gerenciar mais threads passa a pesar.
+- **Ruído pontual em *Don Quixote* (4 e 8 threads):** nas configurações de 4 e 8 threads de *Don Quixote*, a média total subiu para `8,75 ms` e `8,88 ms` com desvio padrão elevado (`± 3,96 ms` e `± 1,96 ms`), puxada por repetições isoladas (em 4 threads, a mediana foi `6,98 ms` enquanto o máximo chegou a `15,83 ms`). Como cada configuração dessa fase teve apenas 1 aquecimento e 5 repetições, pequenas interferências do sistema operacional ou da JVM aparecem mais claramente.
 
 ---
 
-### 4.4. Granularidade OpenCL (*Work-Items*) no `ParallelGPU`
+### 4.4. Fase 3 — Granularidade OpenCL (*Work-Items*) no `ParallelGPU`
 
-Na Fase 3, variou-se o número global de *work-items* despachados ao kernel OpenCL `contar_palavra` sobre o `CorpusCombinado-5x.txt` (20,95 MB):
+Na Fase 3, variou-se o número global de *work-items* enviados ao kernel `contar_palavra` na GPU Apple M5 sobre o `CorpusCombinado-5x.txt` (20,95 MB):
 
-| Work-Items Globais | Média Total (ms) | Mediana (ms) | Desvio Padrão (ms) | Kernel + Memória OpenCL (ms) |
-| :---: | :---: | :---: | :---: | :---: |
-| **64** | 353,81 | 351,59 | ± 7,65 | 121,38 |
-| **256** | 363,80 | 356,68 | ± 18,39 | 128,44 |
-| **1.024** | 358,26 | 358,27 | ± 4,37 | 121,37 |
-| **2.048** | 355,97 | 356,35 | ± 6,28 | **120,99** |
-| **8.192** | **353,57** | **349,39** | ± 12,79 | 124,35 |
+| Work-Items Globais | Média Total (ms) | Mediana (ms) | Desvio Padrão Total (ms) | Kernel + Memória OpenCL (ms) | Speedup Total (vs Serial) | Speedup Proc. (vs Serial) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **64** | 175,28 | 175,42 | ± 2,21 | 119,16 | 0,55x | 0,34x |
+| **256** | 92,00 | 91,82 | ± 1,97 | 35,07 | 1,04x | 1,17x |
+| **1.024** | 80,57 | 82,55 | ± 4,67 | 24,80 | 1,19x | 1,65x |
+| **2.048** | 73,23 | 73,42 | ± 2,42 | 17,04 | 1,31x | 2,40x |
+| **8.192** | **65,33** | **65,19** | **± 0,37** | **10,12** | **1,46x** | **4,05x** |
 
-Os resultados mostram excelente estabilidade do kernel OpenCL entre `64` e `8.192` *work-items*, com o melhor equilíbrio entre latência e baixa variância em **1.024–2.048 *work-items*** (`120,99 ms` de kernel + transferência, `± 3,00 ms`). Essa estabilidade decorre do design adotado no kernel: cada *work-item* acumula sua contagem em um registrador local privado (`localCount`) e escreve apenas uma única vez na memória global (`contagensParciais[gid] = localCount`), eliminando completamente o gargalo de contenção que ocorreria caso todas as threads disputassem um único `atomic_add` global.
+Essa fase deixa claro o papel da granularidade na GPU:
+
+- Com apenas **64 *work-items***, a GPU fica subutilizada — cada *work-item* precisa varrer uma fatia muito grande do texto (~340 mil caracteres), fazendo o tempo de kernel + memória subir para `119,16 ms` (quase 3x mais lento que o `SerialCPU`).
+- À medida que o número de *work-items* cresce (`256 -> 1024 -> 2048 -> 8192`), o trabalho se distribui melhor pelas 8 unidades de computação da GPU Apple M5. Em **8.192 *work-items***, o tempo de kernel + memória caiu para **`10,12 ms`** (redução de **11,8x** frente a 64 *work-items* e **4,05x** mais rápido que o processamento serial na CPU), levando o tempo total a **`65,33 ms ± 0,37 ms`** — superando claramente o `SerialCPU` (`95,62 ms`) e ficando bem próximo dos melhores tempos do `ParallelCPU` (`62,17 ms`–`62,93 ms`).
+- Vale notar também que, na Fase 3, o mesmo ajuste de `2048` *work-items* registrou `73,23 ms` total (`17,04 ms` de kernel + memória), melhor do que os `99,09 ms` observados na Fase 1 — um indício de que o aquecimento acumulado ao longo do benchmark e a menor variabilidade de memória favoreceram as medições posteriores.
 
 ---
 
 ## 5. Conclusão
 
-Este estudo demonstrou, de forma empírica e estatisticamente fundamentada, como algoritmos de busca e contagem exata de palavras se comportam em ambientes seriais e paralelos na linguagem Java:
+A comparação entre `SerialCPU`, `ParallelCPU` e `ParallelGPU` no ambiente Apple M5 (10 núcleos de CPU e GPU com 8 unidades de computação) levou às seguintes conclusões:
 
-1. **Corretude Garantida:** A padronização da regra de fronteira de palavras entre Java (`SerialCPU` / `ParallelCPU`) e OpenCL C (`ParallelGPU`) eliminou divergências de contagem, garantindo resultados idênticos em todos os conjuntos de dados (40 ocorrências de `"dracula"`, 1.244 de `"whale"`, 2.245 de `"quijote"` e 37.255 de `"no"`).
-2. **Escolha Adequada ao Volume de Dados:** Para textos pequenos e médios (até ~2 MB), a versão `SerialCPU` é frequentemente tão rápida quanto — ou mais rápida que — as versões paralelas, pois evita custos de coordenação de threads e transferência de memória. Já para volumes maiores (~21 MB), o `ParallelCPU` entrega ganhos expressivos no processamento em memória (**até 1,92x em 2 núcleos**), confirmando a viabilidade do paralelismo multicore quando a carga computacional amortiza o *overhead*.
-3. **Importância da Lei de Amdahl e do Perfil I/O:** Como ~67% do tempo total corresponde à leitura do arquivo em disco e normalização sequencial, otimizações futuras de maior impacto envolveriam leitura paralela por blocos mapeados em memória (`FileChannel` / `MappedByteBuffer`) combinada ao processamento paralelo.
-4. **Configuração de Núcleos:** O melhor compromisso entre desempenho e eficiência paralela ocorre quando o número de threads do `ExecutorService` acompanha a quantidade de núcleos físicos disponíveis na CPU (`Runtime.getRuntime().availableProcessors()`), evitando a degradação por excesso de threads.
-5. **Papel do OpenCL / GPU:** O `ParallelGPU` via JOCL 2.0.4 mostrou-se funcional, portável e de baixa contenção. Contudo, o custo fixo de inicialização/compilação (~165 ms) e a transferência de buffers tornam a aceleração via GPU vantajosa principalmente em cenários de altíssimo volume de dados (dezenas/centenas de megabytes) ou múltiplas consultas reutilizando o mesmo texto já residente na memória da GPU.
+1. **Consistência dos resultados:** ao usar a mesma definição de caractere de palavra em Java e em OpenCL C, os três algoritmos retornaram exatamente as mesmas contagens em todos os textos (40 ocorrências de `"dracula"`, 1.244 de `"whale"`, 2.245 de `"quijote"` e 37.255 de `"no"`).
+2. **Melhor desempenho geral no `ParallelCPU`:** o paralelismo via `ExecutorService` reduziu o tempo total em todos os tamanhos de entrada testados, chegando a **1,52x** de speedup total em *Don Quixote* e **1,54x** no *Corpus 5x* (com até **5,67x** de speedup no processamento em memória). Nos arquivos menores (até 1,22 MB), usar entre 4 e 8 threads já entregou praticamente todo o ganho possível; no arquivo de 20,95 MB, o ganho seguiu crescendo até 8–16 threads, porém com eficiência decrescente por thread.
+3. **Sensibilidade da GPU à configuração de *work-items*:** com `2048` *work-items* (padrão da Fase 1), a GPU superou o `SerialCPU` nos três livros menores, mas ficou próxima do serial no arquivo de 20,95 MB. Quando o número de *work-items* foi elevado para `8192` na Fase 3, o tempo de kernel + memória caiu para `10,12 ms` e o tempo total para `65,33 ms` (speedup total de **1,46x** sobre o `SerialCPU`), aproximando-se do desempenho do `ParallelCPU`.
+4. **Limitação da parte sequencial (Lei de Amdahl):** em todos os algoritmos, mais da metade do tempo total no arquivo de 20,95 MB foi gasta fora da contagem (leitura do disco, decodificação UTF-8 e conversão para minúsculas). Para reduzir ainda mais o tempo total em versões futuras, seria necessário paralelizar também a leitura e normalização em blocos (por exemplo, com `FileChannel` ou `MappedByteBuffer`) e testar arquivos ainda maiores.
+5. **Limitações do experimento:** os testes foram feitos em uma única máquina (Apple M5, cuja arquitetura de memória unificada reduz o custo de transferência CPU–GPU em comparação com GPUs discretas em barramento PCIe), com 5 repetições por configuração e sem teste estatístico formal de hipóteses. Além disso, as Fases 2 e 3 usaram apenas 1 rodada de aquecimento por configuração, o que contribuiu para alguns picos de variância observados nos dados.
 
 ---
 
@@ -294,10 +283,10 @@ Este estudo demonstrou, de forma empírica e estatisticamente fundamentada, como
 
 1. AMDAHL, G. M. **Validity of the single processor approach to achieving large scale computing capabilities**. In: *Proceedings of the April 18–20, 1967, Spring Joint Computer Conference (AFIPS '67)*. ACM, 1967, p. 483–485.
 2. GOETZ, B. et al. **Java Concurrency in Practice**. Boston: Addison-Wesley Professional, 2006.
-3. KHRONOS GROUP. **The OpenCL Specification (Version 2.0 / 3.0)**. Disponível em: [https://www.khronos.org/opencl/](https://www.khronos.org/opencl/).
+3. KHRONOS GROUP. **The OpenCL Specification**. Disponível em: [https://www.khronos.org/opencl/](https://www.khronos.org/opencl/).
 4. JOCL — **Java bindings for OpenCL (v2.0.4)**. Disponível em: [http://www.jocl.org/](http://www.jocl.org/).
-5. ORACLE. **Java Platform, Standard Edition 21 API Specification (`java.util.concurrent`, `javax.swing`)**. Disponível em: [https://docs.oracle.com/en/java/javase/21/docs/api/](https://docs.oracle.com/en/java/javase/21/docs/api/).
-6. PROJECT GUTENBERG. **Obras de domínio público utilizadas como amostras** (*Dracula*, *Moby Dick* e *Don Quijote*). Disponível em: [https://www.gutenberg.org/](https://www.gutenberg.org/).
+5. ORACLE. **Java Platform, Standard Edition API Specification (`java.util.concurrent`, `javax.swing`)**. Disponível em: [https://docs.oracle.com/en/java/javase/21/docs/api/](https://docs.oracle.com/en/java/javase/21/docs/api/).
+6. PROJECT GUTENBERG. **Textos de domínio público utilizados como amostras** (*Dracula*, *Moby Dick* e *Don Quijote*). Disponível em: [https://www.gutenberg.org/](https://www.gutenberg.org/).
 
 ---
 
@@ -523,7 +512,7 @@ public class ParallelCPU {
 }
 ```
 
-### Anexo D — Implementação Paralela via OpenCL / JOCL 2.0.4 (`ParallelGPU.java` e Kernel OpenCL C)
+### Anexo D — Implementação Paralela na GPU via OpenCL / JOCL 2.0.4 (`ParallelGPU.java` e Kernel OpenCL C)
 
 **Kernel OpenCL C (`contar_palavra`):**
 
@@ -619,6 +608,6 @@ public static synchronized long executarKernelOpenCL(
 
 ### Anexo E — Link do Projeto no GitHub
 
-Todo o código-fonte completo (incluindo o framework de benchmark, exportador CSV, componentes gráficos em Java Swing, scripts de execução, arquivos CSV de resultados e gráficos PNG) está disponível publicamente no GitHub:
+Todo o código-fonte completo, scripts de compilação/execução, arquivos CSV de resultados e gráficos PNG estão disponíveis no GitHub:
 
 **[https://github.com/LaraSLGomes/analiseComparativaParalelismo](https://github.com/LaraSLGomes/analiseComparativaParalelismo)**
