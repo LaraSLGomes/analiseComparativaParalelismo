@@ -143,7 +143,7 @@ O benchmark implementado em `FrameworkBenchmark.java` executa três fases em seq
   - Na **Fase 2** (escalabilidade por threads no `ParallelCPU`) e na **Fase 3** (variação de *work-items* no `ParallelGPU`), é executada **1 rodada de aquecimento** por configuração antes das medições.
 - **Repetições medidas:** em todas as fases e configurações foram coletadas **5 repetições** consecutivas (acima do mínimo de 3 pedido no enunciado). Como as repetições ocorrem na mesma JVM e em sequência, trata-se de medições repetidas e não de amostras estritamente independentes.
 - **Tempos registrados:**
-  - **Tempo total (`tempo_total_ms`):** inclui leitura do arquivo do disco, conversão para minúsculas (`toLowerCase`), criação do `char[]` e contagem.
+  - **Tempo total (`tempo_total_ms`):** inclui leitura e preparação do arquivo (`Files.readString`, decodificação UTF-8, conversão para minúsculas com `toLowerCase` e criação do `char[]` — podendo aproveitar o cache do sistema operacional entre repetições) além da contagem.
   - **Tempo de processamento (`tempo_processamento_ms`):** mede apenas a etapa de contagem em memória (loop serial, execução no pool de threads ou alocação/cópia de buffers + execução do kernel + leitura de volta no OpenCL).
 - **Estatísticas calculadas:** média ($\bar{x}$), mediana, desvio padrão amostral ($s$), mínimo, máximo, **speedup** ($S_p = \frac{T_{\text{serial}}}{T_p}$) e **eficiência** ($E_p = \frac{S_p}{p} \times 100\%$). Também usamos a **Lei de Amdahl** ($S_{\max}(p) = \frac{1}{(1 - P) + \frac{P}{p}}$) como referência para entender o teto de ganho no tempo total quando parte do código permanece sequencial.
 
@@ -157,9 +157,9 @@ Arquivos CSV produzidos em `resultados/`:
 
 ## 4. Resultados e Discussão
 
-### 4.1. Formato de saída do modo de busca individual
+### 4.1. Exemplo de saída no formato especificado (baseado na 1ª repetição do CSV)
 
-Quando o programa é executado sobre um único arquivo (`--buscar Amostras/Dracula-165307.txt dracula`), a saída no terminal apresenta a contagem e o tempo de cada método no formato pedido (valores abaixo ilustrando a 1ª repetição de `Dracula-165307.txt` registrada no CSV):
+O bloco abaixo ilustra o formato de apresentação de resultados adotado pelo programa, preenchido com os valores da **1ª repetição** de `Dracula-165307.txt` registrada em `resultados/resultados_detalhados.csv`:
 
 ```text
 Arquivo: Amostras/Dracula-165307.txt | Palavra: "dracula" | Threads ParallelCPU: 10
@@ -169,7 +169,7 @@ ParallelCPU: 40 ocorrências em 3.17 ms
 ParallelGPU: 40 ocorrências em 3.99 ms
 ```
 
-*(Em uma execução avulsa sem aquecimento prévio, o tempo da primeira chamada tende a ser maior devido à inicialização da JVM e à compilação inicial do kernel OpenCL.)*
+*(Ao executar o comando avulso `--buscar Amostras/Dracula-165307.txt dracula`, o programa imprime exatamente nesse formato, porém os tempos tendem a ser maiores na primeira chamada isolada porque não há aquecimento prévio da JVM nem compilação prévia do kernel OpenCL.)*
 
 ### 4.2. Fase 1 — Comparativo principal (`SerialCPU` vs. `ParallelCPU` vs. `ParallelGPU`)
 
@@ -192,14 +192,14 @@ A tabela abaixo resume as **5 repetições** da Fase 1 com `ParallelCPU` usando 
 
 ![Comparativo de Tempo Total nas Amostras Originais](graficos/grafico_comparativo_amostras_originais.png)
 
-![Tempo de Processamento Puro Excluindo Leitura em Disco](graficos/grafico_comparativo_processamento.png)
+![Tempo de Processamento Puro Excluindo Leitura e Preparação do Arquivo](graficos/grafico_comparativo_processamento.png)
 
 ![Impacto do Volume de Dados no Tempo Total de Execução](graficos/grafico_impacto_tamanho_texto.png)
 
 #### O que os números da Fase 1 mostram
 
 1. **`ParallelCPU` foi o mais rápido nos quatro conjuntos de dados:** mesmo nos três livros menores (0,85 MB a 2,12 MB), o `ParallelCPU` com 10 threads reduziu o tempo total em cerca de 30% a 34% em relação ao `SerialCPU` (speedups totais de **1,42x a 1,52x**). Olhando só o tempo de processamento em memória, a redução foi ainda maior: de `1,70 ms` para `0,55 ms` em *Dracula* (**3,09x**), de `4,23 ms` para `0,99 ms` em *Don Quixote* (**4,29x**) e de `40,95 ms` para `8,25 ms` no *Corpus 5x* (**4,97x**).
-2. **Por que o speedup total ficou em torno de 1,30x–1,52x mesmo com 10 núcleos:** no *Corpus 5x*, o `SerialCPU` gastou `95,62 ms` no total e `40,95 ms` na contagem em si. Isso significa que cerca de **57,2% do tempo** ($1 - P \approx 0{,}572$) corresponde à parte que continua sequencial: ler o arquivo do disco (`Files.readString`), decodificar UTF-8, rodar `toLowerCase()` e montar o `char[]`. Aplicando a **Lei de Amdahl** para $p = 10$ núcleos sobre a fração paralelizável de 42,8% ($P \approx 0{,}428$):
+2. **Por que o speedup total ficou em torno de 1,30x–1,52x mesmo com 10 núcleos:** no *Corpus 5x*, o `SerialCPU` gastou `95,62 ms` no total e `40,95 ms` na contagem em si. Isso significa que cerca de **57,2% do tempo** ($1 - P \approx 0{,}572$) corresponde à parte que continua sequencial: leitura e preparação do arquivo (`Files.readString`, decodificação UTF-8, `toLowerCase()` e montagem do `char[]`, mesmo com eventual aproveitamento do cache do sistema operacional). Aplicando a **Lei de Amdahl** para $p = 10$ núcleos sobre a fração paralelizável de 42,8% ($P \approx 0{,}428$):
    $$S_{\max}(10) = \frac{1}{0{,}572 + \frac{0{,}428}{10}} \approx 1{,}63\times$$
    Esse cálculo ajuda a explicar por que o ganho total não chega perto de 10x, mesmo quando o núcleo de contagem acelera quase 5x.
 3. **Desempenho do `ParallelGPU` na Fase 1 (com 2048 *work-items*):** nos três livros originais, a GPU superou o `SerialCPU` tanto no tempo total (**1,17x a 1,19x**) quanto no processamento (**1,33x a 1,64x**), ficando atrás do `ParallelCPU`. Já no *Corpus 5x*, embora a etapa OpenCL (`23,26 ms`) tenha sido mais rápida que o loop serial (`40,95 ms`, ganho de **1,76x**), o tempo total médio (`99,09 ms`) ficou próximo — e ligeiramente acima — do `SerialCPU` (`95,62 ms`). Parte dessa diferença vem da parcela fora do kernel (`~75,8 ms` no `ParallelGPU` contra `~54,7 ms` no `SerialCPU`), provavelmente influenciada por alocações grandes na heap Java (vetores de ~42 MB em UTF-16) e coleta de lixo durante a sequência de execuções. Como mostra a Fase 3 abaixo, aumentar o número de *work-items* de `2048` para `8192` reduziu bastante tanto o tempo do kernel quanto o tempo total da GPU.
@@ -274,7 +274,7 @@ A comparação entre `SerialCPU`, `ParallelCPU` e `ParallelGPU` no ambiente Appl
 1. **Consistência dos resultados:** ao usar a mesma definição de caractere de palavra em Java e em OpenCL C, os três algoritmos retornaram exatamente as mesmas contagens em todos os textos (40 ocorrências de `"dracula"`, 1.244 de `"whale"`, 2.245 de `"quijote"` e 37.255 de `"no"`).
 2. **Melhor desempenho geral no `ParallelCPU`:** o paralelismo via `ExecutorService` reduziu o tempo total em todos os tamanhos de entrada testados, chegando a **1,52x** de speedup total em *Don Quixote* e **1,54x** no *Corpus 5x* (com até **5,67x** de speedup no processamento em memória). Nos arquivos menores (até 1,22 MB), usar entre 4 e 8 threads já entregou praticamente todo o ganho possível; no arquivo de 20,95 MB, o ganho seguiu crescendo até 8–16 threads, porém com eficiência decrescente por thread.
 3. **Sensibilidade da GPU à configuração de *work-items*:** com `2048` *work-items* (padrão da Fase 1), a GPU superou o `SerialCPU` nos três livros menores, mas ficou próxima do serial no arquivo de 20,95 MB. Quando o número de *work-items* foi elevado para `8192` na Fase 3, o tempo de kernel + memória caiu para `10,12 ms` e o tempo total para `65,33 ms` (speedup total de **1,46x** sobre o `SerialCPU`), aproximando-se do desempenho do `ParallelCPU`.
-4. **Limitação da parte sequencial (Lei de Amdahl):** em todos os algoritmos, mais da metade do tempo total no arquivo de 20,95 MB foi gasta fora da contagem (leitura do disco, decodificação UTF-8 e conversão para minúsculas). Para reduzir ainda mais o tempo total em versões futuras, seria necessário paralelizar também a leitura e normalização em blocos (por exemplo, com `FileChannel` ou `MappedByteBuffer`) e testar arquivos ainda maiores.
+4. **Limitação da parte sequencial (Lei de Amdahl):** em todos os algoritmos, mais da metade do tempo total no arquivo de 20,95 MB foi gasta fora da contagem (leitura e preparação do arquivo: `Files.readString`, decodificação UTF-8, conversão para minúsculas e criação do `char[]`, ainda que parte dos dados possa vir do cache do sistema operacional). Para reduzir ainda mais o tempo total em versões futuras, seria necessário paralelizar também a leitura e normalização em blocos (por exemplo, com `FileChannel` ou `MappedByteBuffer`) e testar arquivos ainda maiores.
 5. **Limitações do experimento:** os testes foram feitos em uma única máquina (Apple M5, cuja arquitetura de memória unificada reduz o custo de transferência CPU–GPU em comparação com GPUs discretas em barramento PCIe), com 5 repetições por configuração e sem teste estatístico formal de hipóteses. Além disso, as Fases 2 e 3 usaram apenas 1 rodada de aquecimento por configuração, o que contribuiu para alguns picos de variância observados nos dados.
 
 ---
@@ -292,7 +292,7 @@ A comparação entre `SerialCPU`, `ParallelCPU` e `ParallelGPU` no ambiente Appl
 
 ## 7. Anexos — Códigos das Implementações
 
-### Anexo A — Utilitário Comum de Fronteira de Palavras (`TextoUtil.java`)
+### Anexo A — Utilitário Comum de Fronteira de Palavras (`src/com/paralelismo/algoritmos/TextoUtil.java`)
 
 ```java
 package com.paralelismo.algoritmos;
@@ -303,18 +303,35 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 
+/**
+ * Utilitários compartilhados entre SerialCPU, ParallelCPU e ParallelGPU
+ * para garantir definição rigorosamente idêntica de fronteiras de palavra.
+ */
 public final class TextoUtil {
 
-    private TextoUtil() {}
+    private TextoUtil() {
+    }
 
+    /**
+     * Lê o arquivo UTF-8 completo como String.
+     */
     public static String lerArquivo(Path caminho) throws IOException {
         return Files.readString(caminho, StandardCharsets.UTF_8);
     }
 
+    /**
+     * Normaliza o texto para minúsculas usando Locale.ROOT para consistência
+     * entre implementações CPU e kernel OpenCL.
+     */
     public static String normalizarMinusculas(String texto) {
         return texto.toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * Define se um caractere (UTF-16 BMP) pertence a uma palavra:
+     * letras ASCII, dígitos ASCII e letras acentuadas Latin-1 (ex.: á, é, í, ó, ú, ñ, ç).
+     * Esta exata mesma regra é replicada no kernel OpenCL (is_word_char).
+     */
     public static boolean ehCaracterePalavra(char c) {
         return (c >= 'a' && c <= 'z')
                 || (c >= 'A' && c <= 'Z')
@@ -324,10 +341,14 @@ public final class TextoUtil {
                 || (c >= 0x00F8 && c <= 0x00FF);
     }
 
+    /**
+     * Conta o total de palavras presentes no texto usando a mesma definição de palavra.
+     */
     public static int contarTotalPalavras(String texto) {
         int total = 0;
         boolean dentroPalavra = false;
-        for (int i = 0; i < texto.length(); i++) {
+        int len = texto.length();
+        for (int i = 0; i < len; i++) {
             if (ehCaracterePalavra(texto.charAt(i))) {
                 if (!dentroPalavra) {
                     total++;
@@ -339,28 +360,94 @@ public final class TextoUtil {
         }
         return total;
     }
+
+    /**
+     * Conta ocorrências exatas da palavra alvo em uma fatia [inicio, fim) do texto.
+     * Como cada posição de início de palavra é avaliada de forma independente,
+     * o particionamento entre threads/work-items não quebra palavras nas fronteiras.
+     */
+    public static long contarOcorrenciasNaFaixa(char[] texto, char[] palavraAlvo, int inicio, int fim) {
+        int textLen = texto.length;
+        int wordLen = palavraAlvo.length;
+        if (wordLen == 0 || textLen < wordLen) {
+            return 0;
+        }
+        int limite = Math.min(fim, textLen - wordLen + 1);
+        long contagem = 0;
+
+        for (int i = inicio; i < limite; i++) {
+            // Verifica fronteira esquerda: início do texto ou caractere anterior não-palavra
+            if (i > 0 && ehCaracterePalavra(texto[i - 1])) {
+                continue;
+            }
+            // Verifica fronteira direita: fim do texto ou caractere posterior não-palavra
+            int posFim = i + wordLen;
+            if (posFim < textLen && ehCaracterePalavra(texto[posFim])) {
+                continue;
+            }
+            // Compara caractere a caractere com a palavra alvo
+            boolean match = true;
+            for (int k = 0; k < wordLen; k++) {
+                if (texto[i + k] != palavraAlvo[k]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                contagem++;
+            }
+        }
+        return contagem;
+    }
 }
 ```
 
-### Anexo B — Implementação Serial na CPU (`SerialCPU.java`)
+### Anexo B — Implementação Serial na CPU (`src/com/paralelismo/algoritmos/SerialCPU.java`)
 
 ```java
 package com.paralelismo.algoritmos;
 
 import com.paralelismo.model.ResultadoContagem;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+/**
+ * Implementação serial na CPU (SerialCPU):
+ * utiliza um loop simples sequencial para iterar sobre cada palavra do texto
+ * e contabilizar as ocorrências exatas da palavra buscada (case-insensitive).
+ */
 public class SerialCPU {
 
+    /**
+     * Executa a contagem serial de ocorrências de uma palavra em um arquivo de texto.
+     *
+     * @param caminhoArquivo caminho do arquivo .txt de entrada
+     * @param palavra        palavra a ser contabilizada
+     * @return resultado contendo contagem e tempos de execução
+     */
+    public static ResultadoContagem executar(Path caminhoArquivo, String palavra) throws IOException {
+        return executar(caminhoArquivo, palavra, 1);
+    }
+
+    /**
+     * Executa a contagem serial identificando o número da amostra.
+     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int amostra) throws IOException {
+        if (palavra == null || palavra.trim().isEmpty()) {
+            throw new IllegalArgumentException("A palavra de busca não pode ser vazia.");
+        }
+
         long inicioTotal = System.nanoTime();
 
         long tamanhoBytes = Files.size(caminhoArquivo);
         String conteudo = TextoUtil.lerArquivo(caminhoArquivo);
-        char[] textoChars = TextoUtil.normalizarMinusculas(conteudo).toCharArray();
-        char[] alvoChars = TextoUtil.normalizarMinusculas(palavra.trim()).toCharArray();
+        String textoNorm = TextoUtil.normalizarMinusculas(conteudo);
+        String alvoNorm = TextoUtil.normalizarMinusculas(palavra.trim());
+
+        char[] textoChars = textoNorm.toCharArray();
+        char[] alvoChars = alvoNorm.toCharArray();
 
         long inicioProc = System.nanoTime();
         long[] stats = contarPalavrasSerial(textoChars, alvoChars);
@@ -368,28 +455,57 @@ public class SerialCPU {
 
         long fimTotal = System.nanoTime();
 
+        long ocorrencias = stats[0];
+        int totalPalavras = (int) stats[1];
+
+        double tempoTotalMs = (fimTotal - inicioTotal) / 1_000_000.0;
+        double tempoProcMs = (fimProc - inicioProc) / 1_000_000.0;
+
         return new ResultadoContagem(
-                "SerialCPU", caminhoArquivo.getFileName().toString(),
-                tamanhoBytes, (int) stats[1], palavra.trim(), stats[0],
-                (fimTotal - inicioTotal) / 1_000_000.0,
-                (fimProc - inicioProc) / 1_000_000.0,
-                1, amostra, "CPU (1 thread)");
+                "SerialCPU",
+                caminhoArquivo.getFileName().toString(),
+                tamanhoBytes,
+                totalPalavras,
+                palavra.trim(),
+                ocorrencias,
+                tempoTotalMs,
+                tempoProcMs,
+                1,
+                amostra,
+                "CPU (1 thread)"
+        );
     }
 
+    /**
+     * Loop simples que percorre sequencialmente cada palavra do texto,
+     * comparando-a com a palavra alvo.
+     *
+     * @return vetor [ocorrencias, totalPalavras]
+     */
     public static long[] contarPalavrasSerial(char[] textoChars, char[] alvoChars) {
         int len = textoChars.length;
         int wordLen = alvoChars.length;
-        long ocorrencias = 0, totalPalavras = 0;
+        long ocorrencias = 0;
+        long totalPalavras = 0;
 
         int i = 0;
         while (i < len) {
-            while (i < len && !TextoUtil.ehCaracterePalavra(textoChars[i])) i++;
-            if (i >= len) break;
+            // Ignora delimitadores (espaços, pontuação, quebras de linha)
+            while (i < len && !TextoUtil.ehCaracterePalavra(textoChars[i])) {
+                i++;
+            }
+            if (i >= len) {
+                break;
+            }
             int inicioPalavra = i;
-            while (i < len && TextoUtil.ehCaracterePalavra(textoChars[i])) i++;
+            // Percorre todos os caracteres da palavra atual
+            while (i < len && TextoUtil.ehCaracterePalavra(textoChars[i])) {
+                i++;
+            }
             totalPalavras++;
 
-            if ((i - inicioPalavra) == wordLen) {
+            int tamanhoPalavra = i - inicioPalavra;
+            if (tamanhoPalavra == wordLen) {
                 boolean igual = true;
                 for (int k = 0; k < wordLen; k++) {
                     if (textoChars[inicioPalavra + k] != alvoChars[k]) {
@@ -397,7 +513,9 @@ public class SerialCPU {
                         break;
                     }
                 }
-                if (igual) ocorrencias++;
+                if (igual) {
+                    ocorrencias++;
+                }
             }
         }
         return new long[]{ocorrencias, totalPalavras};
@@ -405,30 +523,70 @@ public class SerialCPU {
 }
 ```
 
-### Anexo C — Implementação Paralela na CPU (`ParallelCPU.java`)
+### Anexo C — Implementação Paralela na CPU (`src/com/paralelismo/algoritmos/ParallelCPU.java`)
 
 ```java
 package com.paralelismo.algoritmos;
 
 import com.paralelismo.model.ResultadoContagem;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.*;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
+/**
+ * Implementação paralela na CPU (ParallelCPU):
+ * utiliza um pool de threads (ExecutorService) para particionar o texto em blocos
+ * alinhados a fronteiras de palavras e contar ocorrências em paralelo.
+ */
 public class ParallelCPU {
 
+    /**
+     * Executa utilizando todos os núcleos lógicos disponíveis na máquina.
+     */
+    public static ResultadoContagem executar(Path caminhoArquivo, String palavra) throws IOException {
+        return executar(caminhoArquivo, palavra, Runtime.getRuntime().availableProcessors(), 1);
+    }
+
+    /**
+     * Executa configurando explicitamente a quantidade de threads/núcleos.
+     */
+    public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int numThreads) throws IOException {
+        return executar(caminhoArquivo, palavra, numThreads, 1);
+    }
+
+    /**
+     * Executa a contagem paralela em CPU especificando o número de threads e o índice da amostra.
+     *
+     * @param caminhoArquivo caminho do arquivo .txt de entrada
+     * @param palavra        palavra a ser contabilizada
+     * @param numThreads     número de threads no pool
+     * @param amostra        identificador da execução (amostra)
+     * @return resultado com contagem e métricas de tempo
+     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int numThreads, int amostra)
             throws IOException {
+        if (palavra == null || palavra.trim().isEmpty()) {
+            throw new IllegalArgumentException("A palavra de busca não pode ser vazia.");
+        }
         int threads = Math.max(1, numThreads);
+
         long inicioTotal = System.nanoTime();
 
         long tamanhoBytes = Files.size(caminhoArquivo);
         String conteudo = TextoUtil.lerArquivo(caminhoArquivo);
-        char[] textoChars = TextoUtil.normalizarMinusculas(conteudo).toCharArray();
-        char[] alvoChars = TextoUtil.normalizarMinusculas(palavra.trim()).toCharArray();
+        String textoNorm = TextoUtil.normalizarMinusculas(conteudo);
+        String alvoNorm = TextoUtil.normalizarMinusculas(palavra.trim());
+
+        char[] textoChars = textoNorm.toCharArray();
+        char[] alvoChars = alvoNorm.toCharArray();
 
         long inicioProc = System.nanoTime();
         long[] stats = contarPalavrasParalelo(textoChars, alvoChars, threads);
@@ -436,66 +594,118 @@ public class ParallelCPU {
 
         long fimTotal = System.nanoTime();
 
+        long ocorrencias = stats[0];
+        int totalPalavras = (int) stats[1];
+
+        double tempoTotalMs = (fimTotal - inicioTotal) / 1_000_000.0;
+        double tempoProcMs = (fimProc - inicioProc) / 1_000_000.0;
+
         return new ResultadoContagem(
-                "ParallelCPU", caminhoArquivo.getFileName().toString(),
-                tamanhoBytes, (int) stats[1], palavra.trim(), stats[0],
-                (fimTotal - inicioTotal) / 1_000_000.0,
-                (fimProc - inicioProc) / 1_000_000.0,
-                threads, amostra, "CPU (" + threads + " threads)");
+                "ParallelCPU",
+                caminhoArquivo.getFileName().toString(),
+                tamanhoBytes,
+                totalPalavras,
+                palavra.trim(),
+                ocorrencias,
+                tempoTotalMs,
+                tempoProcMs,
+                threads,
+                amostra,
+                "CPU (" + threads + " threads)"
+        );
     }
 
+    /**
+     * Divide o vetor de caracteres em partições respeitando fronteiras de palavras
+     * e distribui a contagem em um pool fixo de threads.
+     *
+     * @return vetor [ocorrencias, totalPalavras]
+     */
     public static long[] contarPalavrasParalelo(char[] textoChars, char[] alvoChars, int numThreads) {
+        int len = textoChars.length;
+        if (len == 0 || alvoChars.length == 0) {
+            return new long[]{0, 0};
+        }
+
+        // Calcula pontos de corte alinhados fora de palavras para não dividir tokens ao meio
         int[] limites = calcularParticoesAlinhadas(textoChars, numThreads);
         int particoesAtivas = limites.length - 1;
 
         ExecutorService pool = Executors.newFixedThreadPool(particoesAtivas);
         List<Callable<long[]>> tarefas = new ArrayList<>(particoesAtivas);
+
         for (int p = 0; p < particoesAtivas; p++) {
             final int inicio = limites[p];
             final int fim = limites[p + 1];
             tarefas.add(() -> contarNaParticao(textoChars, alvoChars, inicio, fim));
         }
 
-        long totalOcorrencias = 0, totalPalavras = 0;
+        long totalOcorrencias = 0;
+        long totalPalavras = 0;
+
         try {
-            for (Future<long[]> f : pool.invokeAll(tarefas)) {
+            List<Future<long[]>> resultados = pool.invokeAll(tarefas);
+            for (Future<long[]> f : resultados) {
                 long[] parcial = f.get();
                 totalOcorrencias += parcial[0];
                 totalPalavras += parcial[1];
             }
-        } catch (InterruptedException | ExecutionException e) {
-            throw new RuntimeException("Erro na execução paralela CPU", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Execução paralela interrompida.", e);
+        } catch (ExecutionException e) {
+            throw new RuntimeException("Erro durante contagem paralela na CPU.", e.getCause());
         } finally {
             pool.shutdown();
         }
+
         return new long[]{totalOcorrencias, totalPalavras};
     }
 
+    /**
+     * Calcula intervalos [limites[i], limites[i+1]) que nunca cortam uma palavra ao meio.
+     */
     private static int[] calcularParticoesAlinhadas(char[] textoChars, int numThreads) {
         int len = textoChars.length;
         int blocos = Math.min(numThreads, Math.max(1, len / 64));
         int[] pontos = new int[blocos + 1];
         pontos[0] = 0;
         pontos[blocos] = len;
+
         int tamanhoBase = len / blocos;
         for (int i = 1; i < blocos; i++) {
             int corte = Math.max(pontos[i - 1], i * tamanhoBase);
-            while (corte < len && TextoUtil.ehCaracterePalavra(textoChars[corte])) corte++;
+            // Avança até sair de dentro de uma palavra, se necessário
+            while (corte < len && TextoUtil.ehCaracterePalavra(textoChars[corte])) {
+                corte++;
+            }
             pontos[i] = corte;
         }
         return pontos;
     }
 
+    /**
+     * Loop de contagem dentro de uma partição [inicio, fim) atribuída a uma thread.
+     */
     private static long[] contarNaParticao(char[] textoChars, char[] alvoChars, int inicio, int fim) {
         int wordLen = alvoChars.length;
-        long ocorrencias = 0, totalPalavras = 0;
+        long ocorrencias = 0;
+        long totalPalavras = 0;
+
         int i = inicio;
         while (i < fim) {
-            while (i < fim && !TextoUtil.ehCaracterePalavra(textoChars[i])) i++;
-            if (i >= fim) break;
+            while (i < fim && !TextoUtil.ehCaracterePalavra(textoChars[i])) {
+                i++;
+            }
+            if (i >= fim) {
+                break;
+            }
             int inicioPalavra = i;
-            while (i < fim && TextoUtil.ehCaracterePalavra(textoChars[i])) i++;
+            while (i < fim && TextoUtil.ehCaracterePalavra(textoChars[i])) {
+                i++;
+            }
             totalPalavras++;
+
             if ((i - inicioPalavra) == wordLen) {
                 boolean igual = true;
                 for (int k = 0; k < wordLen; k++) {
@@ -504,7 +714,9 @@ public class ParallelCPU {
                         break;
                     }
                 }
-                if (igual) ocorrencias++;
+                if (igual) {
+                    ocorrencias++;
+                }
             }
         }
         return new long[]{ocorrencias, totalPalavras};
@@ -512,9 +724,11 @@ public class ParallelCPU {
 }
 ```
 
-### Anexo D — Implementação Paralela na GPU via OpenCL / JOCL 2.0.4 (`ParallelGPU.java` e Kernel OpenCL C)
+### Anexo D — Implementação Paralela na GPU via OpenCL / JOCL 2.0.4 (`src/com/paralelismo/algoritmos/ParallelGPU.java`)
 
-**Kernel OpenCL C (`contar_palavra`):**
+*(Abaixo são reproduzidos integralmente o kernel OpenCL C `contar_palavra` e os métodos `executar` e `executarKernelOpenCL` de `ParallelGPU.java`; a classe completa, incluindo a inicialização/seleção de dispositivo OpenCL e métodos auxiliares de metadados, está no repositório em `src/com/paralelismo/algoritmos/ParallelGPU.java`.)*
+
+**Kernel OpenCL C (`KERNEL_SOURCE` em `ParallelGPU.java`):**
 
 ```c
 inline int is_word_char(ushort c) {
@@ -534,25 +748,32 @@ __kernel void contar_palavra(
         const int numWorkItems,
         __global int* contagensParciais) {
     int gid = get_global_id(0);
-    if (gid >= numWorkItems) return;
-
+    if (gid >= numWorkItems) {
+        return;
+    }
     int maxPos = textLen - wordLen + 1;
     if (maxPos <= 0 || wordLen <= 0) {
         contagensParciais[gid] = 0;
         return;
     }
-
     int chunkSize = (maxPos + numWorkItems - 1) / numWorkItems;
     int start = gid * chunkSize;
     int end = start + chunkSize;
-    if (end > maxPos) end = maxPos;
-
+    if (end > maxPos) {
+        end = maxPos;
+    }
     int localCount = 0;
     for (int i = start; i < end; i++) {
-        if (i > 0 && is_word_char(texto[i - 1])) continue;
+        // Verifica se a posição i é o início exato de uma palavra
+        if (i > 0 && is_word_char(texto[i - 1])) {
+            continue;
+        }
+        // Verifica se i + wordLen é o final exato da palavra
         int afterPos = i + wordLen;
-        if (afterPos < textLen && is_word_char(texto[afterPos])) continue;
-
+        if (afterPos < textLen && is_word_char(texto[afterPos])) {
+            continue;
+        }
+        // Comparação caractere a caractere
         int match = 1;
         for (int k = 0; k < wordLen; k++) {
             if (texto[i + k] != palavra[k]) {
@@ -560,50 +781,138 @@ __kernel void contar_palavra(
                 break;
             }
         }
-        if (match) localCount++;
+        if (match) {
+            localCount++;
+        }
     }
     contagensParciais[gid] = localCount;
 }
 ```
 
-**Despacho OpenCL via JOCL 2.0.4 (trecho principal de `ParallelGPU.java`):**
+**Métodos `executar` e `executarKernelOpenCL` (reprodução integral de `ParallelGPU.java`):**
 
 ```java
-public static synchronized long executarKernelOpenCL(
-        char[] textoChars, int textLen, char[] alvoChars, int wordLen, int numWorkItems) {
-    int[] contagensParciais = new int[numWorkItems];
-    cl_mem memTexto = null, memPalavra = null, memSaida = null;
-
-    try {
-        memTexto = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                (long) Sizeof.cl_ushort * textLen, Pointer.to(textoChars), null);
-        memPalavra = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                (long) Sizeof.cl_ushort * wordLen, Pointer.to(alvoChars), null);
-        memSaida = clCreateBuffer(context, CL_MEM_WRITE_ONLY,
-                (long) Sizeof.cl_int * numWorkItems, null, null);
-
-        clSetKernelArg(kernel, 0, Sizeof.cl_mem, Pointer.to(memTexto));
-        clSetKernelArg(kernel, 1, Sizeof.cl_int, Pointer.to(new int[]{textLen}));
-        clSetKernelArg(kernel, 2, Sizeof.cl_mem, Pointer.to(memPalavra));
-        clSetKernelArg(kernel, 3, Sizeof.cl_int, Pointer.to(new int[]{wordLen}));
-        clSetKernelArg(kernel, 4, Sizeof.cl_int, Pointer.to(new int[]{numWorkItems}));
-        clSetKernelArg(kernel, 5, Sizeof.cl_mem, Pointer.to(memSaida));
-
-        clEnqueueNDRangeKernel(commandQueue, kernel, 1, null,
-                new long[]{numWorkItems}, null, 0, null, null);
-        clEnqueueReadBuffer(commandQueue, memSaida, CL_TRUE, 0,
-                (long) Sizeof.cl_int * numWorkItems, Pointer.to(contagensParciais), 0, null, null);
-        clFinish(commandQueue);
-
-        long soma = 0;
-        for (int c : contagensParciais) soma += c;
-        return soma;
-    } finally {
-        if (memTexto != null) clReleaseMemObject(memTexto);
-        if (memPalavra != null) clReleaseMemObject(memPalavra);
-        if (memSaida != null) clReleaseMemObject(memSaida);
+    public static ResultadoContagem executar(Path caminhoArquivo, String palavra) throws IOException {
+        return executar(caminhoArquivo, palavra, WORK_ITEMS_PADRAO, 1);
     }
-}
+
+    public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int numWorkItems, int amostra)
+            throws IOException {
+        if (palavra == null || palavra.trim().isEmpty()) {
+            throw new IllegalArgumentException("A palavra de busca não pode ser vazia.");
+        }
+        inicializarOpenCL();
+
+        int workItems = Math.max(1, numWorkItems);
+
+        long inicioTotal = System.nanoTime();
+
+        long tamanhoBytes = Files.size(caminhoArquivo);
+        String conteudo = TextoUtil.lerArquivo(caminhoArquivo);
+        String textoNorm = TextoUtil.normalizarMinusculas(conteudo);
+        String alvoNorm = TextoUtil.normalizarMinusculas(palavra.trim());
+
+        char[] textoChars = textoNorm.toCharArray();
+        char[] alvoChars = alvoNorm.toCharArray();
+
+        int textLen = textoChars.length;
+        int wordLen = alvoChars.length;
+
+        long inicioProc = System.nanoTime();
+        long ocorrencias = executarKernelOpenCL(textoChars, textLen, alvoChars, wordLen, workItems);
+        long fimProc = System.nanoTime();
+
+        long fimTotal = System.nanoTime();
+
+        // Metadado informativo calculado fora da janela de medição de desempenho
+        int totalPalavras = TextoUtil.contarTotalPalavras(textoNorm);
+
+        double tempoTotalMs = (fimTotal - inicioTotal) / 1_000_000.0;
+        double tempoProcMs = (fimProc - inicioProc) / 1_000_000.0;
+
+        String descricaoDispositivo = String.format("%s [%s | %d CUs | %d work-items]",
+                nomeDispositivo, tipoDispositivo, unidadesComputacao, workItems);
+
+        return new ResultadoContagem(
+                "ParallelGPU",
+                caminhoArquivo.getFileName().toString(),
+                tamanhoBytes,
+                totalPalavras,
+                palavra.trim(),
+                ocorrencias,
+                tempoTotalMs,
+                tempoProcMs,
+                unidadesComputacao,
+                amostra,
+                descricaoDispositivo
+        );
+    }
+
+    public static synchronized long executarKernelOpenCL(
+            char[] textoChars, int textLen, char[] alvoChars, int wordLen, int numWorkItems) {
+        if (textLen == 0 || wordLen == 0 || textLen < wordLen) {
+            return 0;
+        }
+
+        int[] contagensParciais = new int[numWorkItems];
+
+        cl_mem memTexto = null;
+        cl_mem memPalavra = null;
+        cl_mem memSaida = null;
+
+        try {
+            memTexto = clCreateBuffer(
+                    context,
+                    CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                    (long) Sizeof.cl_ushort * textLen,
+                    Pointer.to(textoChars),
+                    null);
+
+            memPalavra = clCreateBuffer(
+                    context,
+                    CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                    (long) Sizeof.cl_ushort * wordLen,
+                    Pointer.to(alvoChars),
+                    null);
+
+            memSaida = clCreateBuffer(
+                    context,
+                    CL_MEM_WRITE_ONLY,
+                    (long) Sizeof.cl_int * numWorkItems,
+                    null,
+                    null);
+
+            clSetKernelArg(kernel, 0, Sizeof.cl_mem, Pointer.to(memTexto));
+            clSetKernelArg(kernel, 1, Sizeof.cl_int, Pointer.to(new int[]{textLen}));
+            clSetKernelArg(kernel, 2, Sizeof.cl_mem, Pointer.to(memPalavra));
+            clSetKernelArg(kernel, 3, Sizeof.cl_int, Pointer.to(new int[]{wordLen}));
+            clSetKernelArg(kernel, 4, Sizeof.cl_int, Pointer.to(new int[]{numWorkItems}));
+            clSetKernelArg(kernel, 5, Sizeof.cl_mem, Pointer.to(memSaida));
+
+            long[] globalWorkSize = new long[]{numWorkItems};
+
+            clEnqueueNDRangeKernel(
+                    commandQueue, kernel, 1, null,
+                    globalWorkSize, null, 0, null, null);
+
+            clEnqueueReadBuffer(
+                    commandQueue, memSaida, CL_TRUE, 0,
+                    (long) Sizeof.cl_int * numWorkItems,
+                    Pointer.to(contagensParciais), 0, null, null);
+
+            clFinish(commandQueue);
+
+            long soma = 0;
+            for (int c : contagensParciais) {
+                soma += c;
+            }
+            return soma;
+        } finally {
+            if (memTexto != null) clReleaseMemObject(memTexto);
+            if (memPalavra != null) clReleaseMemObject(memPalavra);
+            if (memSaida != null) clReleaseMemObject(memSaida);
+        }
+    }
 ```
 
 ### Anexo E — Link do Projeto no GitHub
