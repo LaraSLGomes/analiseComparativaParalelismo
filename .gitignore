@@ -1,0 +1,4 @@
+bin/
+*.class
+.DS_Store
+resultados/CorpusCombinado-5x.txt
