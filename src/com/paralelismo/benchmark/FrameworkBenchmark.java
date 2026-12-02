@@ -17,11 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Framework de testes comparativos que executa os três algoritmos
- * (SerialCPU, ParallelCPU e ParallelGPU) sobre múltiplos textos e configurações
- * de núcleos, coleta estatísticas com warm-up e exporta os resultados em CSV.
- */
+// Roda as 3 fases de testes (comparativo principal, threads CPU e work-items OpenCL) e exporta os CSVs
 public class FrameworkBenchmark {
 
     public static class CenarioTeste {
@@ -65,14 +61,10 @@ public class FrameworkBenchmark {
         this.configuracoesWorkItems = configuracoesWorkItems;
     }
 
-    /**
-     * Executa toda a bateria experimental utilizando os arquivos da pasta Amostras
-     * mais um corpus ampliado (5x) gerado dinamicamente para avaliar grandes volumes.
-     */
     public RelatorioBenchmark executarBateriaCompleta(Path pastaAmostras, Path pastaResultados) throws IOException {
         RelatorioBenchmark relatorio = new RelatorioBenchmark();
 
-        // Inicializa OpenCL previamente para capturar metadados e tempo de compilação do kernel
+        // Inicializa OpenCL antes de medir as fases
         ParallelGPU.inicializarOpenCL();
         relatorio.dispositivoOpenCL = ParallelGPU.getNomeDispositivo() + " (" + ParallelGPU.getTipoDispositivo() + ")";
         relatorio.plataformaOpenCL = ParallelGPU.getNomePlataforma();
@@ -159,7 +151,7 @@ public class FrameworkBenchmark {
                 estParGPU.calcularSpeedupEEficiencia(estSerial.getMediaTotalMs());
                 relatorio.comparativoPrincipal.add(estParGPU);
 
-                // Validação rigorosa de consistência entre os três algoritmos
+                // Confere se os tres algoritmos retornaram a mesma contagem
                 if (estSerial.getOcorrencias() != estParCPU.getOcorrencias()
                         || estSerial.getOcorrencias() != estParGPU.getOcorrencias()) {
                     throw new IllegalStateException(String.format(

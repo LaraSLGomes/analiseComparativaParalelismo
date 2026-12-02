@@ -13,36 +13,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-/**
- * Implementação paralela na CPU (ParallelCPU):
- * utiliza um pool de threads (ExecutorService) para particionar o texto em blocos
- * alinhados a fronteiras de palavras e contar ocorrências em paralelo.
- */
+// Contagem paralela na CPU dividindo o texto entre threads de um ExecutorService
 public class ParallelCPU {
 
-    /**
-     * Executa utilizando todos os núcleos lógicos disponíveis na máquina.
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra) throws IOException {
         return executar(caminhoArquivo, palavra, Runtime.getRuntime().availableProcessors(), 1);
     }
 
-    /**
-     * Executa configurando explicitamente a quantidade de threads/núcleos.
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int numThreads) throws IOException {
         return executar(caminhoArquivo, palavra, numThreads, 1);
     }
 
-    /**
-     * Executa a contagem paralela em CPU especificando o número de threads e o índice da amostra.
-     *
-     * @param caminhoArquivo caminho do arquivo .txt de entrada
-     * @param palavra        palavra a ser contabilizada
-     * @param numThreads     número de threads no pool
-     * @param amostra        identificador da execução (amostra)
-     * @return resultado com contagem e métricas de tempo
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int numThreads, int amostra)
             throws IOException {
         if (palavra == null || palavra.trim().isEmpty()) {
@@ -87,19 +68,13 @@ public class ParallelCPU {
         );
     }
 
-    /**
-     * Divide o vetor de caracteres em partições respeitando fronteiras de palavras
-     * e distribui a contagem em um pool fixo de threads.
-     *
-     * @return vetor [ocorrencias, totalPalavras]
-     */
     public static long[] contarPalavrasParalelo(char[] textoChars, char[] alvoChars, int numThreads) {
         int len = textoChars.length;
         if (len == 0 || alvoChars.length == 0) {
             return new long[]{0, 0};
         }
 
-        // Calcula pontos de corte alinhados fora de palavras para não dividir tokens ao meio
+        // Pontos de corte fora de palavras para nao dividir nenhuma palavra ao meio
         int[] limites = calcularParticoesAlinhadas(textoChars, numThreads);
         int particoesAtivas = limites.length - 1;
 
@@ -134,9 +109,6 @@ public class ParallelCPU {
         return new long[]{totalOcorrencias, totalPalavras};
     }
 
-    /**
-     * Calcula intervalos [limites[i], limites[i+1]) que nunca cortam uma palavra ao meio.
-     */
     private static int[] calcularParticoesAlinhadas(char[] textoChars, int numThreads) {
         int len = textoChars.length;
         int blocos = Math.min(numThreads, Math.max(1, len / 64));
@@ -147,7 +119,7 @@ public class ParallelCPU {
         int tamanhoBase = len / blocos;
         for (int i = 1; i < blocos; i++) {
             int corte = Math.max(pontos[i - 1], i * tamanhoBase);
-            // Avança até sair de dentro de uma palavra, se necessário
+            // Avanca ate o fim da palavra atual se o corte cair no meio dela
             while (corte < len && TextoUtil.ehCaracterePalavra(textoChars[corte])) {
                 corte++;
             }
@@ -156,9 +128,6 @@ public class ParallelCPU {
         return pontos;
     }
 
-    /**
-     * Loop de contagem dentro de uma partição [inicio, fim) atribuída a uma thread.
-     */
     private static long[] contarNaParticao(char[] textoChars, char[] alvoChars, int inicio, int fim) {
         int wordLen = alvoChars.length;
         long ocorrencias = 0;

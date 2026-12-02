@@ -11,10 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Exporta resultados brutos e estatísticas consolidadas em arquivos CSV
- * padronizados (UTF-8, separador vírgula, ponto decimal) para análise posterior.
- */
+// Grava resultados brutos e estatisticas em arquivos CSV
 public class ExportadorCSV {
 
     public static void exportarDetalhados(Path arquivoDestino, List<ResultadoContagem> resultados) throws IOException {

@@ -27,10 +27,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.Map;
 
-/**
- * Interface gráfica Java Swing para visualização interativa dos gráficos gerados
- * e execução sob demanda dos algoritmos SerialCPU, ParallelCPU e ParallelGPU.
- */
+// Janela Swing com os graficos gerados e uma aba para rodar buscas avulsas
 public class JanelaVisualizacao extends JFrame {
 
     private final AnalisadorPalavras analisador = new AnalisadorPalavras();

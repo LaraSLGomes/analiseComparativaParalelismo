@@ -18,19 +18,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Constrói os painéis Swing dos gráficos analíticos a partir dos resultados do benchmark
- * e exporta cada gráfico como imagem PNG de alta resolução.
- */
+// Monta os paineis Swing dos graficos e salva os PNGs
 public class GeradorGraficos {
 
-    // Paleta harmoniosa de alto contraste
-    public static final Color COR_SERIAL = new Color(59, 130, 246);      // Azul
-    public static final Color COR_PARALLEL_CPU = new Color(16, 185, 129); // Verde esmeralda
-    public static final Color COR_PARALLEL_GPU = new Color(245, 158, 11); // Âmbar/Laranja
-    public static final Color COR_ROXO = new Color(139, 92, 246);        // Roxo
-    public static final Color COR_VERMELHO = new Color(239, 68, 68);     // Vermelho coral
-    public static final Color COR_CINZA = new Color(100, 116, 139);      // Cinza referência
+    public static final Color COR_SERIAL = new Color(59, 130, 246);
+    public static final Color COR_PARALLEL_CPU = new Color(16, 185, 129);
+    public static final Color COR_PARALLEL_GPU = new Color(245, 158, 11);
+    public static final Color COR_ROXO = new Color(139, 92, 246);
+    public static final Color COR_VERMELHO = new Color(239, 68, 68);
+    public static final Color COR_CINZA = new Color(100, 116, 139);
 
     public static Map<String, JPanel> construirPaineis(RelatorioBenchmark relatorio) {
         Map<String, JPanel> paineis = new LinkedHashMap<>();

@@ -12,17 +12,7 @@ import java.awt.GraphicsEnvironment;
 import java.nio.file.Path;
 import java.util.Locale;
 
-/**
- * Ponto de entrada da aplicação de Análise Comparativa de Paralelismo em Java.
- *
- * Modos de execução:
- *  1) Padrão (sem argumentos): executa o benchmark completo, gera os CSVs em resultados/,
- *     exporta os gráficos PNG em graficos/ e abre a janela Swing (se houver ambiente gráfico).
- *  2) --headless : executa o benchmark completo, gera CSVs e PNGs sem abrir janela gráfica.
- *  3) --gui      : abre diretamente a interface interativa Java Swing.
- *  4) --buscar <arquivo.txt> <palavra> [numThreads] : executa SerialCPU, ParallelCPU e ParallelGPU
- *     sobre um arquivo específico e exibe as ocorrências e tempos no formato do enunciado.
- */
+// Modos: padrao (benchmark + CSV + graficos + Swing), --headless, --gui, --buscar <arquivo> <palavra> [threads]
 public class Main {
 
     public static void main(String[] args) {

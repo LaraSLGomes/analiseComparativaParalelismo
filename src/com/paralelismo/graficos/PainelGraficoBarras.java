@@ -14,10 +14,7 @@ import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Componente Swing (JPanel + Graphics2D) para renderização de gráficos de barras
- * agrupadas com barras de erro (± desvio padrão) e rótulos de valor.
- */
+// Painel Swing para grafico de barras agrupadas com barras de erro
 public class PainelGraficoBarras extends JPanel {
 
     public static class SerieBarras {
@@ -80,7 +77,6 @@ public class PainelGraficoBarras extends JPanel {
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
-        // Fundo branco limpo
         g2.setColor(Color.WHITE);
         g2.fillRect(0, 0, w, h);
 
@@ -93,7 +89,6 @@ public class PainelGraficoBarras extends JPanel {
         int plotH = h - padTop - padBottom;
         if (plotW <= 50 || plotH <= 50) return;
 
-        // Título e subtítulo
         g2.setColor(new Color(24, 34, 52));
         g2.setFont(new Font("SansSerif", Font.BOLD, 20));
         FontMetrics fmTitulo = g2.getFontMetrics();
@@ -104,10 +99,8 @@ public class PainelGraficoBarras extends JPanel {
         FontMetrics fmSub = g2.getFontMetrics();
         g2.drawString(subtitulo, (w - fmSub.stringWidth(subtitulo)) / 2, 56);
 
-        // Legenda horizontal acima da área de plotagem
         desenharLegenda(g2, w, 78);
 
-        // Calcula valor máximo considerando barras de erro
         double maxVal = 0.0;
         for (SerieBarras s : series) {
             for (int i = 0; i < s.valores.length; i++) {
@@ -118,7 +111,6 @@ public class PainelGraficoBarras extends JPanel {
         double yMax = calcularTetoAgradavel(maxVal * 1.18);
         int numTicks = 5;
 
-        // Grade horizontal e rótulos do eixo Y
         g2.setFont(new Font("SansSerif", Font.PLAIN, 12));
         FontMetrics fmTick = g2.getFontMetrics();
         for (int i = 0; i <= numTicks; i++) {
@@ -135,12 +127,10 @@ public class PainelGraficoBarras extends JPanel {
             g2.drawString(label, padLeft - fmTick.stringWidth(label) - 10, y + 4);
         }
 
-        // Eixo Y vertical
         g2.setColor(new Color(110, 120, 136));
         g2.setStroke(new BasicStroke(1.5f));
         g2.drawLine(padLeft, padTop, padLeft, padTop + plotH);
 
-        // Barras agrupadas
         int nCats = categorias.length;
         int nSeries = series.size();
         double larguraGrupo = (double) plotW / nCats;
@@ -162,7 +152,6 @@ public class PainelGraficoBarras extends JPanel {
                 int bh = (int) Math.round((val / yMax) * plotH);
                 int y = padTop + plotH - bh;
 
-                // Barra com cantos superiores suaves
                 g2.setColor(s.cor);
                 g2.fillRoundRect(x, y, bw, Math.max(2, bh), 6, 6);
                 if (bh > 6) {

@@ -3,9 +3,7 @@ package com.paralelismo.model;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * Consolida métricas estatísticas descritivas de múltiplas amostras de execução.
- */
+// Resumo estatistico de varias repeticoes (media, mediana, desvio padrao, speedup e eficiencia)
 public class EstatisticaResumo {
     private final String algoritmo;
     private final String dataset;

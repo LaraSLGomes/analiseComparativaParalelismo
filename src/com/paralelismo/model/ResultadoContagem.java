@@ -2,9 +2,7 @@ package com.paralelismo.model;
 
 import java.util.Locale;
 
-/**
- * Representa o resultado de uma única execução de contagem de palavras.
- */
+// Guarda os dados de uma execucao de contagem
 public class ResultadoContagem {
     private final String algoritmo;
     private final String dataset;
@@ -87,9 +85,6 @@ public class ResultadoContagem {
         return dispositivo;
     }
 
-    /**
-     * Formatação resumida conforme especificação do projeto.
-     */
     public String formatarResumo() {
         return String.format(Locale.US, "%s: %d ocorrências em %.2f ms (processamento: %.2f ms | threads/unidades: %d)",
                 algoritmo, ocorrencias, tempoTotalMs, tempoProcessamentoMs, numThreads);

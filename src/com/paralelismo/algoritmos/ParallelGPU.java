@@ -20,23 +20,9 @@ import java.nio.file.Path;
 
 import static org.jocl.CL.*;
 
-/**
- * Implementação paralela com OpenCL via JOCL 2.0.4 (ParallelGPU):
- * transfere o texto (em UTF-16 / ushort) e a palavra alvo para a memória do
- * dispositivo OpenCL e executa um kernel paralelo que particiona o texto entre
- * múltiplos work-items sem fragmentar fronteiras de palavras.
- *
- * Prioriza automaticamente dispositivos GPU (CL_DEVICE_TYPE_GPU); caso o ambiente
- * não possua GPU com driver OpenCL instalado, realiza fallback documentado para
- * qualquer dispositivo OpenCL disponível (CL_DEVICE_TYPE_ALL, ex.: PoCL CPU).
- */
+// Contagem paralela com OpenCL via JOCL 2.0.4 (usa GPU por prioridade, com fallback se nao houver)
 public class ParallelGPU {
 
-    /**
-     * Kernel OpenCL C para contagem exata de palavras (case-insensitive sobre texto pré-normalizado).
-     * Cada work-item avalia um bloco contínuo de posições de início de palavra, acumulando
-     * em registrador privado (evitando contenção de operações atômicas globais).
-     */
     public static final String KERNEL_SOURCE =
             "inline int is_word_char(ushort c) {\n" +
             "    return (c >= (ushort)'a' && c <= (ushort)'z')\n" +
@@ -71,16 +57,13 @@ public class ParallelGPU {
             "    }\n" +
             "    int localCount = 0;\n" +
             "    for (int i = start; i < end; i++) {\n" +
-            "        // Verifica se a posição i é o início exato de uma palavra\n" +
             "        if (i > 0 && is_word_char(texto[i - 1])) {\n" +
             "            continue;\n" +
             "        }\n" +
-            "        // Verifica se i + wordLen é o final exato da palavra\n" +
             "        int afterPos = i + wordLen;\n" +
             "        if (afterPos < textLen && is_word_char(texto[afterPos])) {\n" +
             "            continue;\n" +
             "        }\n" +
-            "        // Comparação caractere a caractere\n" +
             "        int match = 1;\n" +
             "        for (int k = 0; k < wordLen; k++) {\n" +
             "            if (texto[i + k] != palavra[k]) {\n" +
@@ -108,10 +91,7 @@ public class ParallelGPU {
     private static int unidadesComputacao = 1;
     private static double tempoInicializacaoOpenCLMs = 0.0;
 
-    /**
-     * Inicializa o contexto OpenCL, seleciona o melhor dispositivo (GPU prioritária)
-     * e compila o kernel uma única vez para reutilização entre execuções.
-     */
+    // Inicializa contexto OpenCL e compila o kernel uma unica vez
     @SuppressWarnings("deprecation")
     public static synchronized void inicializarOpenCL() {
         if (inicializado) {
@@ -134,7 +114,7 @@ public class ParallelGPU {
         cl_platform_id plataformaEscolhida = null;
         cl_device_id dispositivoEscolhido = null;
 
-        // 1ª tentativa: buscar dispositivo GPU dedicado/integrado
+        // Tenta pegar uma GPU primeiro
         for (cl_platform_id platform : platforms) {
             int[] numDevicesArray = new int[1];
             try {
@@ -148,11 +128,10 @@ public class ParallelGPU {
                     break;
                 }
             } catch (Exception ignored) {
-                // Plataforma sem GPU; tenta a próxima
             }
         }
 
-        // 2ª tentativa (fallback): qualquer dispositivo OpenCL disponível (ex.: CPU/PoCL)
+        // Fallback para qualquer dispositivo OpenCL se a maquina nao tiver GPU
         if (dispositivoEscolhido == null) {
             for (cl_platform_id platform : platforms) {
                 int[] numDevicesArray = new int[1];
@@ -167,7 +146,6 @@ public class ParallelGPU {
                         break;
                     }
                 } catch (Exception ignored) {
-                    // Continua buscando
                 }
             }
         }
@@ -198,22 +176,10 @@ public class ParallelGPU {
         inicializado = true;
     }
 
-    /**
-     * Executa a contagem paralela em OpenCL com configuração padrão de work-items.
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra) throws IOException {
         return executar(caminhoArquivo, palavra, WORK_ITEMS_PADRAO, 1);
     }
 
-    /**
-     * Executa a contagem paralela em OpenCL especificando o número de work-items e a amostra.
-     *
-     * @param caminhoArquivo caminho do arquivo .txt de entrada
-     * @param palavra        palavra a ser contabilizada
-     * @param numWorkItems   quantidade de work-items globais despachados ao kernel
-     * @param amostra        índice da amostra de execução
-     * @return resultado com contagem e tempos medidos
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int numWorkItems, int amostra)
             throws IOException {
         if (palavra == null || palavra.trim().isEmpty()) {
@@ -242,7 +208,7 @@ public class ParallelGPU {
 
         long fimTotal = System.nanoTime();
 
-        // Metadado informativo calculado fora da janela de medição de desempenho
+        // Contagem total de palavras calculada fora do tempo medido
         int totalPalavras = TextoUtil.contarTotalPalavras(textoNorm);
 
         double tempoTotalMs = (fimTotal - inicioTotal) / 1_000_000.0;
@@ -266,10 +232,6 @@ public class ParallelGPU {
         );
     }
 
-    /**
-     * Aloca buffers no dispositivo OpenCL, transfere os dados, executa o kernel
-     * e realiza a redução final das contagens parciais no host.
-     */
     public static synchronized long executarKernelOpenCL(
             char[] textoChars, int textLen, char[] alvoChars, int wordLen, int numWorkItems) {
         if (textLen == 0 || wordLen == 0 || textLen < wordLen) {
@@ -336,9 +298,6 @@ public class ParallelGPU {
         }
     }
 
-    /**
-     * Libera os recursos OpenCL alocados ao encerrar a aplicação.
-     */
     public static synchronized void finalizarOpenCL() {
         if (!inicializado) {
             return;

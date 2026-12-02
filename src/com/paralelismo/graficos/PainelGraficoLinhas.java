@@ -14,10 +14,7 @@ import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Componente Swing (JPanel + Graphics2D) para renderização de gráficos de linhas
- * com múltiplas séries, marcadores, linhas tracejadas de referência e rótulos.
- */
+// Painel Swing para grafico de linhas com varias series
 public class PainelGraficoLinhas extends JPanel {
 
     public static class SerieLinhas {
@@ -218,7 +215,7 @@ public class PainelGraficoLinhas extends JPanel {
                     rotulosColuna.get(r)[1] = yPrev + alturaMinima;
                 }
             }
-            // Se algum desceu abaixo do eixo X, sobe todo o bloco suavemente
+            // Mantem o bloco de rotulos dentro da area do grafico
             if (!rotulosColuna.isEmpty()) {
                 int ultimoY = rotulosColuna.get(rotulosColuna.size() - 1)[1];
                 int limiteInferior = padTop + plotH - 6;
@@ -235,7 +232,6 @@ public class PainelGraficoLinhas extends JPanel {
                 SerieLinhas s = series.get(sIdx);
                 String txt = String.format(Locale.US, "%.2f%s", s.valoresY[i], sufixoValor);
                 int tx = xs[i] - fmV.stringWidth(txt) / 2;
-                // Pequeno halo branco para legibilidade sobre linhas de grade
                 g2.setColor(new Color(255, 255, 255, 210));
                 g2.fillRoundRect(tx - 3, yPos - 11, fmV.stringWidth(txt) + 6, 14, 4, 4);
                 g2.setColor(s.cor.darker());

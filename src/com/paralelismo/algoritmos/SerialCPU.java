@@ -6,27 +6,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/**
- * Implementação serial na CPU (SerialCPU):
- * utiliza um loop simples sequencial para iterar sobre cada palavra do texto
- * e contabilizar as ocorrências exatas da palavra buscada (case-insensitive).
- */
+// Contagem serial na CPU usando loop simples sobre cada palavra do texto
 public class SerialCPU {
 
-    /**
-     * Executa a contagem serial de ocorrências de uma palavra em um arquivo de texto.
-     *
-     * @param caminhoArquivo caminho do arquivo .txt de entrada
-     * @param palavra        palavra a ser contabilizada
-     * @return resultado contendo contagem e tempos de execução
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra) throws IOException {
         return executar(caminhoArquivo, palavra, 1);
     }
 
-    /**
-     * Executa a contagem serial identificando o número da amostra.
-     */
     public static ResultadoContagem executar(Path caminhoArquivo, String palavra, int amostra) throws IOException {
         if (palavra == null || palavra.trim().isEmpty()) {
             throw new IllegalArgumentException("A palavra de busca não pode ser vazia.");
@@ -69,12 +55,7 @@ public class SerialCPU {
         );
     }
 
-    /**
-     * Loop simples que percorre sequencialmente cada palavra do texto,
-     * comparando-a com a palavra alvo.
-     *
-     * @return vetor [ocorrencias, totalPalavras]
-     */
+    // Retorna [ocorrencias, totalPalavras]
     public static long[] contarPalavrasSerial(char[] textoChars, char[] alvoChars) {
         int len = textoChars.length;
         int wordLen = alvoChars.length;
@@ -83,7 +64,6 @@ public class SerialCPU {
 
         int i = 0;
         while (i < len) {
-            // Ignora delimitadores (espaços, pontuação, quebras de linha)
             while (i < len && !TextoUtil.ehCaracterePalavra(textoChars[i])) {
                 i++;
             }
@@ -91,7 +71,6 @@ public class SerialCPU {
                 break;
             }
             int inicioPalavra = i;
-            // Percorre todos os caracteres da palavra atual
             while (i < len && TextoUtil.ehCaracterePalavra(textoChars[i])) {
                 i++;
             }
