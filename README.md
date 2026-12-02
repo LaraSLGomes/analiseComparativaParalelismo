@@ -1,6 +1,8 @@
 # Análise Comparativa de Algoritmos com Uso de Paralelismo
 
-Repositório no GitHub: [https://github.com/LaraSLGomes/analiseComparativaParalelismo](https://github.com/LaraSLGomes/analiseComparativaParalelismo)
+**Disciplina:** Computação Paralela  
+**Alunos:** André Lima Morais (2410378) e Lara Stephanny (2410494)  
+**Repositório no GitHub:** [https://github.com/LaraSLGomes/analiseComparativaParalelismo](https://github.com/LaraSLGomes/analiseComparativaParalelismo)
 
 ---
 
