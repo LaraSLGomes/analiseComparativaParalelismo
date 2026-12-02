@@ -169,7 +169,7 @@ ParallelCPU: 40 ocorrências em 3.17 ms
 ParallelGPU: 40 ocorrências em 3.99 ms
 ```
 
-*(Ao executar o comando avulso `--buscar Amostras/Dracula-165307.txt dracula`, o programa imprime exatamente nesse formato, porém os tempos tendem a ser maiores na primeira chamada isolada porque não há aquecimento prévio da JVM nem compilação prévia do kernel OpenCL.)*
+*(Ao executar o comando avulso `--buscar Amostras/Dracula-165307.txt dracula`, o programa imprime exatamente nesse formato, porém os tempos tendem a ser maiores na primeira chamada isolada porque não há aquecimento prévio da JVM/JIT nem cache prévio do arquivo pelo sistema operacional. Vale notar que, em `ParallelGPU.java`, a chamada `inicializarOpenCL()` — onde ocorre a criação do contexto e a compilação do kernel — acontece antes de `inicioTotal = System.nanoTime()`, ficando fora do tempo medido.)*
 
 ### 4.2. Fase 1 — Comparativo principal (`SerialCPU` vs. `ParallelCPU` vs. `ParallelGPU`)
 
