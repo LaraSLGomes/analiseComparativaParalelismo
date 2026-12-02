@@ -10,7 +10,7 @@
 
 Este trabalho compara o desempenho de três algoritmos de busca e contagem de palavras em arquivos de texto implementados em Java: uma versão serial na CPU (`SerialCPU`), uma versão paralela na CPU com pool de threads (`ParallelCPU`) e uma versão paralela na GPU com OpenCL (`ParallelGPU`) usando a biblioteca JOCL 2.0.4.
 
-Os testes foram executados em um computador com chip Apple M5 (10 núcleos lógicos de CPU e GPU Apple M5 com 8 unidades de computação), rodando macOS 27.2.1 e Java 26.0.1. Como entrada, usamos os três textos da pasta `Amostras/` (`Dracula-165307.txt` com 0,85 MB, `MobyDick-217452.txt` com 1,22 MB e `DonQuixote-388208.txt` com 2,12 MB) e um quarto texto maior gerado durante o benchmark ao concatenar os três livros 5 vezes (`CorpusCombinado-5x.txt`, 20,95 MB). Em cada cenário foram registradas 5 repetições em arquivos CSV, a partir dos quais foram gerados gráficos usando Java Swing (`Graphics2D`). Também testamos a variação no número de threads da CPU (`1, 2, 4, 8, 16`) e no número de *work-items* da GPU (`64` a `8192`). Os três algoritmos produziram a mesma contagem exata de palavras em todos os arquivos. O `ParallelCPU` obteve os menores tempos médios totais em todos os cenários (chegando a 5,67x de ganho na etapa de contagem do arquivo de 20,95 MB), enquanto o desempenho do `ParallelGPU` variou bastante conforme o número de *work-items* configurado. Em todos os casos, o ganho no tempo total ficou limitado pela parcela sequencial de leitura e preparação do texto.
+Os experimentos foram realizados em dois ambientes distintos: um MacBook Air com chip Apple M5 (10 núcleos lógicos de CPU, GPU Apple M5 com 8 unidades de computação, macOS 27.2.1 e Java 26.0.1), usado como ambiente principal para os gráficos e análises detalhadas, e uma máquina virtual Linux x86_64 com Intel Xeon @ 2.30 GHz (2 núcleos lógicos, Ubuntu 24.04, OpenJDK 21.0.13 e OpenCL PoCL em modo fallback CPU), usada para comparação entre plataformas. Como entrada, usamos os três textos da pasta `Amostras/` (`Dracula-165307.txt` com 0,85 MB, `MobyDick-217452.txt` com 1,22 MB e `DonQuixote-388208.txt` com 2,12 MB) e um quarto texto maior gerado durante o benchmark ao concatenar os três livros 5 vezes (`CorpusCombinado-5x.txt`, 20,95 MB). Em cada cenário foram registradas 5 repetições em arquivos CSV, a partir dos quais foram gerados gráficos usando Java Swing (`Graphics2D`). Também testamos a variação no número de threads da CPU (`1, 2, 4, 8, 16`) e no número de *work-items* da GPU (`64` a `8192`). Os três algoritmos produziram a mesma contagem exata de palavras em todos os arquivos e nos dois ambientes. No Apple M5, o `ParallelCPU` obteve os menores tempos médios totais em todos os cenários (até 5,67x de ganho na etapa de contagem do arquivo de 20,95 MB) e o `ParallelGPU` escalou fortemente ao aumentar os *work-items* até 8192. Na máquina Linux de 2 núcleos, o paralelismo só trouxe ganho claro a partir de textos maiores e o excesso de threads (8 a 16) degradou o desempenho.
 
 ---
 
@@ -32,18 +32,21 @@ Um erro comum ao comparar CPU e GPU nesse tipo de problema é contar palavras in
 
 ## 3. Metodologia
 
-### 3.1. Ambiente utilizado nos testes
+### 3.1. Ambientes utilizados nos testes
 
-Os CSVs e gráficos deste repositório foram gerados na seguinte configuração:
+Para observar como o hardware, o sistema operacional e o suporte a GPU afetam o comportamento dos algoritmos, o mesmo benchmark foi executado em dois ambientes diferentes:
 
-| Item | Configuração registrada |
-| :--- | :--- |
-| **Sistema Operacional** | macOS 27.2.1 (build `26B131`, Apple Silicon) |
-| **JDK / JVM** | Java(TM) SE 26.0.1 (build `26.0.1+8-34`, Java HotSpot(TM) 64-Bit Server VM) |
-| **Processador (CPU)** | Apple M5 (10 núcleos lógicos disponíveis para a JVM, `availableProcessors() = 10`) |
-| **Dispositivo OpenCL (GPU)** | Apple M5 (`CL_DEVICE_TYPE_GPU`, 8 unidades de computação) |
-| **Biblioteca OpenCL em Java** | `jocl-2.0.4.jar` |
-| **Configuração padrão na Fase 1** | `SerialCPU`: 1 thread; `ParallelCPU`: 10 threads; `ParallelGPU`: 2048 *work-items* |
+| Item | Ambiente 1 (Principal — macOS / GPU física) | Ambiente 2 (Complementar — Linux / VM) |
+| :--- | :--- | :--- |
+| **Sistema Operacional** | macOS 27.2.1 (build `26B131`, Apple Silicon) | Ubuntu 24.04 Linux x86_64 (kernel `6.18.65`) |
+| **JDK / JVM** | Java(TM) SE 26.0.1 (`26.0.1+8-34`, HotSpot 64-Bit) | OpenJDK 21.0.13 (64-Bit Server VM) |
+| **Processador (CPU)** | Apple M5 (10 núcleos lógicos, `availableProcessors() = 10`) | Intel(R) Xeon(R) @ 2.30 GHz (2 núcleos lógicos) |
+| **Dispositivo OpenCL** | Apple M5 (`CL_DEVICE_TYPE_GPU`, 8 CUs) | PoCL 5.0 fallback CPU (`Intel Xeon`, 2 CUs) |
+| **Biblioteca OpenCL** | `jocl-2.0.4.jar` | `jocl-2.0.4.jar` |
+| **Configuração Fase 1** | `SerialCPU` 1t; `ParallelCPU` 10t; `ParallelGPU` 2048 wi | `SerialCPU` 1t; `ParallelCPU` 2t; `ParallelGPU` 2048 wi |
+| **Pasta de CSVs** | `resultados/*.csv` (e gráficos em `graficos/`) | `resultados/ambiente2_linux_xeon/*.csv` |
+
+As seções 4.1 a 4.4 e os cinco gráficos em `graficos/` apresentam em detalhe os dados do **Ambiente 1 (Apple M5)**; a seção 4.5 compara diretamente os resultados dos dois ambientes.
 
 ### 3.2. Requisitos, biblioteca externa e instruções de execução
 
@@ -81,7 +84,8 @@ analiseComparativaParalelismo/
 │   └── model/
 │       ├── ResultadoContagem.java             # Dados de uma repeticao
 │       └── EstatisticaResumo.java             # Media, mediana, desvio padrao, speedup e eficiencia
-├── resultados/                                # CSVs gerados pelo benchmark
+├── resultados/                                # CSVs do Ambiente 1 (Apple M5)
+│   └── ambiente2_linux_xeon/                  # CSVs do Ambiente 2 (Linux Intel Xeon)
 ├── graficos/                                  # Graficos PNG gerados pelo Java Swing
 ├── compilar_e_executar.sh                     # Script Linux/macOS
 ├── compilar_e_executar.bat                    # Script Windows
@@ -144,7 +148,7 @@ O benchmark em `FrameworkBenchmark.java` executa três fases na mesma JVM:
 - Foram registrados dois tempos por execução: o **tempo total (`tempo_total_ms`)**, que inclui leitura e preparação do arquivo (`Files.readString`, decodificação UTF-8, `toLowerCase` e conversão para `char[]`, podendo aproveitar o cache do sistema operacional entre repetições) além da contagem; e o **tempo de processamento (`tempo_processamento_ms`)**, que mede apenas a etapa de contagem em memória (loop serial, pool de threads ou alocação/cópia de buffers + execução do kernel + leitura do retorno no OpenCL).
 - A partir das 5 repetições, o programa calcula média ($\bar{x}$), mediana, desvio padrão amostral ($s$), mínimo, máximo, speedup ($S_p = \frac{T_{\text{serial}}}{T_p}$) e eficiência ($E_p = \frac{S_p}{p} \times 100\%$). Também usamos a Lei de Amdahl ($S_{\max}(p) = \frac{1}{(1 - P) + \frac{P}{p}}$) para estimar o limite de ganho no tempo total considerando a fração sequencial do código.
 
-Arquivos CSV gravados em `resultados/`:
+Arquivos CSV gravados em `resultados/` (Ambiente 1, Apple M5) e `resultados/ambiente2_linux_xeon/` (Ambiente 2, Linux Intel Xeon):
 - [`resultados/resultados_detalhados.csv`](resultados/resultados_detalhados.csv): todas as 60 repetições individuais da Fase 1;
 - [`resultados/resultados_estatisticas.csv`](resultados/resultados_estatisticas.csv): resumo estatístico da Fase 1;
 - [`resultados/resultados_escalabilidade_nucleos.csv`](resultados/resultados_escalabilidade_nucleos.csv): variação de `1, 2, 4, 8, 16` threads na Fase 2;
@@ -270,15 +274,42 @@ Os números mostram como o desempenho na GPU depende da quantidade de *work-item
 
 ---
 
+### 4.5. Comparação entre ambientes (macOS Apple M5 vs. Linux Intel Xeon)
+
+Para verificar a variação de desempenho em ambientes distintos, a mesma bateria de testes foi rodada na máquina virtual Linux x86_64 com Intel Xeon de 2 núcleos e OpenCL via PoCL (`resultados/ambiente2_linux_xeon/`). A tabela abaixo compara os tempos médios totais e de processamento da Fase 1 nos dois ambientes:
+
+| Dataset | Algoritmo | Ambiente 1: Apple M5 (Total / Proc.) | Ambiente 2: Linux Xeon 2c (Total / Proc.) | Razão de tempo total (Amb. 2 / Amb. 1) |
+| :--- | :--- | :---: | :---: | :---: |
+| **Dracula** (0,85 MB) | `SerialCPU` (1t) | 4,20 ms / 1,70 ms | 15,78 ms / 5,65 ms | 3,8x |
+| **Dracula** (0,85 MB) | `ParallelCPU` (10t vs 2t) | 2,81 ms / 0,55 ms | 15,88 ms / 5,14 ms | 5,7x |
+| **Dracula** (0,85 MB) | `ParallelGPU` (GPU vs PoCL) | 3,56 ms / 1,28 ms | 16,96 ms / 5,14 ms | 4,8x |
+| **MobyDick** (1,22 MB) | `SerialCPU` (1t) | 5,72 ms / 2,30 ms | 22,92 ms / 7,56 ms | 4,0x |
+| **MobyDick** (1,22 MB) | `ParallelCPU` (10t vs 2t) | 4,03 ms / 0,69 ms | 23,21 ms / 6,15 ms | 5,8x |
+| **MobyDick** (1,22 MB) | `ParallelGPU` (GPU vs PoCL) | 4,89 ms / 1,57 ms | 21,55 ms / 5,74 ms | 4,4x |
+| **DonQuixote** (2,12 MB) | `SerialCPU` (1t) | 10,05 ms / 4,23 ms | 46,23 ms / 14,68 ms | 4,6x |
+| **DonQuixote** (2,12 MB) | `ParallelCPU` (10t vs 2t) | 6,63 ms / 0,99 ms | 38,46 ms / 11,59 ms | 5,8x |
+| **DonQuixote** (2,12 MB) | `ParallelGPU` (GPU vs PoCL) | 8,44 ms / 2,57 ms | 39,37 ms / 11,89 ms | 4,7x |
+| **Corpus 5x** (20,95 MB) | `SerialCPU` (1t) | 95,62 ms / 40,95 ms | 373,21 ms / 130,04 ms | 3,9x |
+| **Corpus 5x** (20,95 MB) | `ParallelCPU` (10t vs 2t) | 73,56 ms / 8,25 ms | 307,82 ms / 67,76 ms | 4,2x |
+| **Corpus 5x** (20,95 MB) | `ParallelGPU` (2048 wi) | 99,09 ms / 23,26 ms | 380,71 ms / 138,62 ms | 3,8x |
+
+Comparando os dois ambientes, três diferenças ficam evidentes:
+
+- **Limite de paralelismo na CPU:** na VM Linux com apenas 2 núcleos, o `ParallelCPU` só apresentou ganho consistente a partir de *Don Quixote* (1,20x total) e do *Corpus 5x* (1,21x total, com o tempo de processamento caindo de `130,04 ms` para `67,76 ms`, cerca de 1,92x). Além disso, na Fase 2 da VM Linux, subir para 8 ou 16 threads degradou o tempo em *Dracula* (`13,76 ms` em 2t contra `23,17 ms` em 8t e `28,95 ms` em 16t) por excesso de threads frente aos 2 núcleos físicos. No Apple M5 (10 núcleos), o mesmo teste manteve tempos baixos até 8–16 threads (`2,76 ms` e `2,79 ms`).
+- **GPU real vs. OpenCL em CPU (PoCL):** no Apple M5 com GPU física, aumentar os *work-items* de 64 para 8192 na Fase 3 derrubou o tempo de kernel + memória de `119,16 ms` para `10,12 ms` (11,8x mais rápido). Na VM Linux com PoCL em CPU (2 CUs), a mesma variação quase não mudou o tempo (`140,58 ms` com 64 wi, `121,65 ms` com 2048 wi e `160,11 ms` com 8192 wi), pois o kernel continuou limitado aos mesmos 2 núcleos da CPU e ao custo de cópia dos buffers.
+- **Portabilidade do código:** o mesmo código Java + JOCL rodou sem modificações nos dois sistemas operacionais (macOS ARM64 / Java 26 e Linux x86_64 / OpenJDK 21), selecionando automaticamente a GPU física no Mac e recorrendo ao dispositivo OpenCL disponível na VM Linux, retornando exatamente as mesmas contagens nos dois casos.
+
+---
+
 ## 5. Conclusão
 
-Os testes com `SerialCPU`, `ParallelCPU` e `ParallelGPU` no Mac com Apple M5 (10 núcleos de CPU e GPU com 8 CUs, macOS 27.2.1 e Java 26.0.1) permitiram observar alguns pontos principais:
+Os testes com `SerialCPU`, `ParallelCPU` e `ParallelGPU` em dois ambientes distintos (Apple M5 no macOS com GPU física e Intel Xeon de 2 núcleos em Linux sem GPU dedicada) permitiram observar alguns pontos principais:
 
-1. Usar a mesma regra de fronteira de palavras em Java e no kernel OpenCL garantiu contagens idênticas nos três métodos para todos os arquivos (40 ocorrências de `"dracula"`, 1.244 de `"whale"`, 2.245 de `"quijote"` e 37.255 de `"no"`).
-2. O `ParallelCPU` com `ExecutorService` teve o melhor desempenho geral, reduzindo o tempo total em todos os tamanhos de arquivo e alcançando até 1,52x de speedup total em *Don Quixote* e 1,54x no *Corpus 5x* (com até 5,67x na etapa de contagem). Nos textos menores (até 1,22 MB), entre 4 e 8 threads já se atinge praticamente todo o ganho; no texto de 20,95 MB houve melhora até 8-16 threads, mas com eficiência menor por thread.
-3. O `ParallelGPU` com JOCL 2.0.4 mostrou forte dependência da quantidade de *work-items*. Com 2048 *work-items* na Fase 1, ficou à frente do `SerialCPU` nos três livros menores e próximo no *Corpus 5x*. Ao aumentar para 8192 *work-items* na Fase 3, o tempo de kernel + memória caiu para `10,12 ms` e o tempo total para `65,33 ms` (speedup total de 1,46x sobre o `SerialCPU`), ficando próximo do `ParallelCPU`.
-4. Em todos os algoritmos, mais da metade do tempo total no arquivo de 20,95 MB foi gasta fora da contagem, na leitura e preparação do arquivo (`Files.readString`, decodificação UTF-8, `toLowerCase()` e criação do `char[]`, ainda que parte dos dados possa vir do cache do sistema operacional). Como indica a Lei de Amdahl, reduzir ainda mais o tempo total exigiria paralelizar também a leitura e a normalização em blocos (por exemplo, usando `FileChannel` ou `MappedByteBuffer`).
-5. Como limitações do trabalho, os testes rodaram em uma única máquina (Apple M5, cuja memória unificada reduz o custo de transferência entre CPU e GPU comparado a GPUs dedicadas via PCIe), com 5 repetições por configuração e sem teste estatístico formal de hipóteses. Além disso, o uso de apenas 1 aquecimento por configuração nas Fases 2 e 3 contribuiu para alguns picos de variação registrados nos CSVs.
+1. Usar a mesma regra de fronteira de palavras em Java e no kernel OpenCL garantiu contagens idênticas nos três métodos para todos os arquivos e nos dois ambientes (40 ocorrências de `"dracula"`, 1.244 de `"whale"`, 2.245 de `"quijote"` e 37.255 de `"no"`).
+2. O `ParallelCPU` com `ExecutorService` teve o melhor desempenho geral. No Apple M5 (10 núcleos), reduziu o tempo total em todos os textos e alcançou até 1,52x de speedup total em *Don Quixote* e 1,54x no *Corpus 5x* (com até 5,67x na etapa de contagem). Na VM Linux de 2 núcleos, o ganho só compensou nos textos maiores (1,20x em *Don Quixote* e 1,21x no *Corpus 5x*), e usar 8 ou 16 threads piorou o tempo nos textos pequenos devido à disputa pelos 2 núcleos.
+3. O `ParallelGPU` com JOCL 2.0.4 mostrou forte dependência tanto do hardware quanto da quantidade de *work-items*. Na GPU Apple M5, elevar os *work-items* para 8192 reduziu o tempo de kernel + memória para `10,12 ms` e o tempo total para `65,33 ms` (speedup total de 1,46x sobre o `SerialCPU`, próximo do `ParallelCPU`). Já na VM Linux rodando OpenCL sobre PoCL em CPU, não houve ganho de aceleração por falta de GPU física.
+4. Em ambos os ambientes, mais da metade do tempo total no arquivo de 20,95 MB foi gasta fora da contagem, na leitura e preparação do arquivo (`Files.readString`, decodificação UTF-8, `toLowerCase()` e criação do `char[]`, ainda que parte dos dados possa vir do cache do sistema operacional). Como indica a Lei de Amdahl, reduzir ainda mais o tempo total exigiria paralelizar também a leitura e a normalização em blocos (por exemplo, usando `FileChannel` ou `MappedByteBuffer`).
+5. Como limitações do trabalho, não foi testada uma GPU discreta em barramento PCIe (o Apple M5 usa memória unificada e a VM Linux usou PoCL em CPU), foram coletadas 5 repetições por configuração sem teste estatístico formal de hipóteses, e as Fases 2 e 3 usaram apenas 1 aquecimento por configuração, o que contribuiu para alguns picos de variação registrados nos CSVs.
 
 ---
 
@@ -288,7 +319,7 @@ Os testes com `SerialCPU`, `ParallelCPU` e `ParallelGPU` no Mac com Apple M5 (10
 2. GOETZ, B. et al. **Java Concurrency in Practice**. Boston: Addison-Wesley Professional, 2006.
 3. KHRONOS GROUP. **The OpenCL Specification**. Disponível em: [https://www.khronos.org/opencl/](https://www.khronos.org/opencl/).
 4. JOCL — **Java bindings for OpenCL (v2.0.4)**. Disponível em: [http://www.jocl.org/](http://www.jocl.org/).
-5. ORACLE. **Java Platform, Standard Edition API Specification (`java.util.concurrent`, `javax.swing`)**. Disponível em: [https://docs.oracle.com/en/java/javase/21/docs/api/](https://docs.oracle.com/en/java/javase/21/docs/api/).
+5. ORACLE. **Java Platform, Standard Edition 26 API Specification (`java.util.concurrent`, `javax.swing`)**. Disponível em: [https://docs.oracle.com/en/java/javase/26/docs/api/](https://docs.oracle.com/en/java/javase/26/docs/api/) (e versão 21 utilizada no Ambiente 2: [https://docs.oracle.com/en/java/javase/21/docs/api/](https://docs.oracle.com/en/java/javase/21/docs/api/)).
 6. PROJECT GUTENBERG. **Textos de domínio público utilizados como amostras** (*Dracula*, *Moby Dick* e *Don Quijote*). Disponível em: [https://www.gutenberg.org/](https://www.gutenberg.org/).
 
 ---

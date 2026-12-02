@@ -113,6 +113,7 @@ public class ParallelGPU {
 
         cl_platform_id plataformaEscolhida = null;
         cl_device_id dispositivoEscolhido = null;
+        Exception ultimoErro = null;
 
         // Tenta pegar uma GPU primeiro
         for (cl_platform_id platform : platforms) {
@@ -127,7 +128,11 @@ public class ParallelGPU {
                     tipoDispositivo = "GPU";
                     break;
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                ultimoErro = e;
+                if (e.getMessage() == null || !e.getMessage().contains("CL_DEVICE_NOT_FOUND")) {
+                    System.err.println("Aviso ao consultar GPU OpenCL: " + e.getMessage());
+                }
             }
         }
 
@@ -145,13 +150,16 @@ public class ParallelGPU {
                         tipoDispositivo = "OpenCL Fallback (CPU/Emulado)";
                         break;
                     }
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    ultimoErro = e;
+                    System.err.println("Aviso ao consultar dispositivo OpenCL (fallback): " + e.getMessage());
                 }
             }
         }
 
         if (dispositivoEscolhido == null) {
-            throw new IllegalStateException("Nenhum dispositivo OpenCL disponível nas plataformas detectadas.");
+            throw new IllegalStateException(
+                    "Nenhum dispositivo OpenCL disponível nas plataformas detectadas.", ultimoErro);
         }
 
         nomePlataforma = obterInfoPlataforma(plataformaEscolhida, CL_PLATFORM_NAME);

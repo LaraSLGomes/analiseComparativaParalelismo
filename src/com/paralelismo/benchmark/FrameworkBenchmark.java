@@ -24,13 +24,11 @@ public class FrameworkBenchmark {
         public final String nomeExibicao;
         public final Path arquivo;
         public final String palavra;
-        public final boolean temporario;
 
-        public CenarioTeste(String nomeExibicao, Path arquivo, String palavra, boolean temporario) {
+        public CenarioTeste(String nomeExibicao, Path arquivo, String palavra) {
             this.nomeExibicao = nomeExibicao;
             this.arquivo = arquivo;
             this.palavra = palavra;
-            this.temporario = temporario;
         }
     }
 
@@ -91,10 +89,10 @@ public class FrameworkBenchmark {
         gerarCorpusCombinado(List.of(dracula, mobyDick, donQuixote), 5, corpusAmpliado);
 
         List<CenarioTeste> cenarios = List.of(
-                new CenarioTeste("Dracula-165307.txt", dracula, "dracula", false),
-                new CenarioTeste("MobyDick-217452.txt", mobyDick, "whale", false),
-                new CenarioTeste("DonQuixote-388208.txt", donQuixote, "quijote", false),
-                new CenarioTeste("CorpusCombinado-5x.txt", corpusAmpliado, "no", true)
+                new CenarioTeste("Dracula-165307.txt", dracula, "dracula"),
+                new CenarioTeste("MobyDick-217452.txt", mobyDick, "whale"),
+                new CenarioTeste("DonQuixote-388208.txt", donQuixote, "quijote"),
+                new CenarioTeste("CorpusCombinado-5x.txt", corpusAmpliado, "no")
         );
 
         int threadsPadrao = Math.max(2, relatorio.nucleosDisponiveis);

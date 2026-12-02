@@ -69,8 +69,8 @@ public class EstatisticaResumo {
 
         double somaTotal = 0.0;
         double somaProc = 0.0;
-        double min = Double.MAX_VALUE;
-        double max = Double.MIN_VALUE;
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
 
         for (int i = 0; i < n; i++) {
             double t = amostras.get(i).getTempoTotalMs();

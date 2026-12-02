@@ -1,0 +1,6 @@
+dataset,tamanho_bytes,total_palavras,palavra_buscada,algoritmo,num_threads_ou_cus,num_amostras,ocorrencias,media_total_ms,mediana_total_ms,desvio_padrao_total_ms,min_total_ms,max_total_ms,media_proc_ms,desvio_padrao_proc_ms,speedup,eficiencia
+CorpusCombinado-5x.txt,21962585,3880595,no,ParallelGPU-64wi,64,5,37255,387.6856,382.3694,17.2519,367.6071,414.3311,140.5769,19.0267,0.9627,0.0150
+CorpusCombinado-5x.txt,21962585,3880595,no,ParallelGPU-256wi,256,5,37255,363.6471,362.9620,6.7940,355.2349,372.4241,122.3514,4.8819,1.0263,0.0040
+CorpusCombinado-5x.txt,21962585,3880595,no,ParallelGPU-1024wi,1024,5,37255,387.1501,375.6542,41.5088,356.5807,459.8202,142.9196,38.4788,0.9640,0.0009
+CorpusCombinado-5x.txt,21962585,3880595,no,ParallelGPU-2048wi,2048,5,37255,359.8715,357.7947,5.6638,355.2053,369.4851,121.6536,5.5076,1.0371,0.0005
+CorpusCombinado-5x.txt,21962585,3880595,no,ParallelGPU-8192wi,8192,5,37255,408.2650,384.0400,56.6106,359.6561,497.7316,160.1052,56.2651,0.9141,0.0001
