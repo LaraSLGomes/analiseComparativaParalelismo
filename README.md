@@ -36,7 +36,8 @@ Os dados presentes nos arquivos CSV e nos gráficos deste repositório foram col
 
 | Item | Configuração registrada |
 | :--- | :--- |
-| **Plataforma / Arquitetura** | macOS (Apple Silicon) |
+| **Sistema Operacional** | macOS 27.2.1 (build `26B131`, Apple Silicon) |
+| **JDK / JVM** | Java(TM) SE 26.0.1 (build `26.0.1+8-34`, Java HotSpot(TM) 64-Bit Server VM) |
 | **Processador (CPU)** | Apple M5 — 10 núcleos lógicos disponíveis para a JVM (`availableProcessors() = 10`) |
 | **Dispositivo OpenCL (GPU)** | Apple M5 (`CL_DEVICE_TYPE_GPU`) — 8 unidades de computação (8 CUs) |
 | **Biblioteca OpenCL em Java** | `jocl-2.0.4.jar` |
